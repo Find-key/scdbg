@@ -30,6 +30,7 @@ minidbg 是一个面向 Linux x86-64 的轻量级命令行调试器，基于 Lin
 - 每个模块独立计算 load bias；非 PIE 主程序为 0，PIE / 共享库按 `maps.start - file_offset`
 - 附加到运行中的进程（`--attach PID` / `-p PID`），支持 `detach`；`target` 抽象已经把 ptrace 收敛到单一实现
 - 信号投递（`signal <n>`）：停在断点或信号后，把指定信号交给被调试进程继续执行
+- **CFI 栈展开**：基于 libdwfl 的 `.eh_frame` / `.debug_frame`，支持 `-O2` / `-fomit-frame-pointer`、信号帧与 inline 帧；无 CFI 时回退到有界、校验的 rbp 链，并标记 `[frame-pointer fallback]`
 - pwn 常用视图：
   - `x/<count><size><format> <addr>`：内存查看，支持 `$reg+offset`、`b/h/w/g` 大小、`x/d/u/o/t/c/s/i` 格式
   - `search <value|"string">`（`find`）：在可读映射中搜索数值或字符串
@@ -44,7 +45,7 @@ minidbg 是一个面向 Linux x86-64 的轻量级命令行调试器，基于 Lin
 - CMake ≥ 3.16
 - GNU make（构建 `ext/libelfin/elf`）
 - pkg-config、elfutils libdw / libelf 开发包（Ubuntu：`sudo apt-get install libdw-dev libelf-dev pkg-config`）
-- Python 3（仅集成测试需要）
+- Python 3、gdb 与 binutils（仅集成测试需要；CFI 用例用 gdb 做调用链对照，`nm`/`objcopy`/`strip` 生成变体）
 
 > 当前针对 x86-64 Linux 开发，暂不支持其他架构或操作系统。
 
@@ -70,7 +71,8 @@ build/
 ├── mydbg                 # 调试器本体
 ├── hello                 # 示例目标程序（已带 -g -O0 调试信息，使用编译器默认 DWARF 版本）
 ├── stacktest             # 变量 / 回溯测试目标
-└── minidbg_unit_tests    # 单元测试
+├── minidbg_unit_tests    # 单元测试（CLI / 字符串 / LEB128）
+└── minidbg_unwind_tests  # unwinder 边界 / fallback 单元测试
 ```
 
 > 首次构建会同时编译 `ext/libelfin`，仅生成 `libelf++.so`；Capstone 优先使用系统库，找不到时会联网 FetchContent 固定版本。完全离线时用 `cmake -B build -DMINIDBG_WITH_CAPSTONE=OFF`。
@@ -84,7 +86,7 @@ ctest --test-dir build --output-on-failure
 测试包含：
 
 - `unit`：命令行解析 / 字符串工具 / LEB128 的单元测试；
-- `integration`：75 个用例，编译一组测试目标（PIE / 非 PIE / DWARF4 / DWARF5 / 无调试信息 / 崩溃 / 参数传递 / attach / 信号 / 反汇编 / GOT / checksec），用 `--batch` 驱动调试器并断言输出。
+- `integration`：109 个用例，编译一组测试目标（PIE / 非 PIE / DWARF4 / DWARF5 / CFI / 无调试信息 / 崩溃 / 参数传递 / attach / 信号 / 反汇编 / GOT / checksec），用 `--batch` 驱动调试器并断言输出。
 
 也可以单独运行集成测试和 Ctrl-C pty 测试：
 
@@ -230,7 +232,7 @@ Process 1234 exited with code 0
 | `variables` (`v`, `vars`)     | 打印当前函数作用域内局部变量的名字、地址与值（自解析 DWARF 位置） | `variables`                          |
 | `stack` (`sta`)               | pwndbg 风格栈视图：从 rsp 起每 8 字节一行，指针望远镜解引用（—▸），代码指针标注 (func+off) 与指令字节 | `stack`                              |
 | `tele <addr> [count]`         | 望远镜式查看任意地址起的内存（默认 16 行），指针自动解引用 | `tele 0x7fffffffe000 8`               |
-| `frames`                      | 逐帧打印调用栈详情：函数、pc、rbp、CFA、返回地址、帧大小、局部变量（rbp 链） | `frames`                             |
+| `frames`                      | 逐帧打印调用栈详情：函数、pc、rbp、CFA、返回地址、帧大小、inline 链与局部变量（CFI + fallback） | `frames`                             |
 | `help` (`h`)                  | 打印命令列表                                         | `help`                               |
 | `quit` (`q`)                  | 退出调试器（Ctrl-D 同样可用）                        | `quit`                               |
 
@@ -286,9 +288,9 @@ watchpoint 地址必须非零且按 size 对齐，捕获访问后停止；禁用
 3. **DWARF 版本**。系统 libdw 后端支持 DWARF2–5；默认 `g++ -g` 无需再指定 `-gdwarf-4`。通过 libdwfl 查找独立 debuglink/build-id 调试文件；缺失或不可解析时退回 ELF 符号/地址模式。
 4. **先 `c` 再单步**。程序启动后第一次停在动态加载器（`ld-linux`）中，此时 PC 不在你的代码里，`step` / `next` / `finish` 无法工作。请先 `c` 跑到你的断点，再进行单步。
 5. **无独立 `run` 命令**。被调试程序在 `main()` 中通过 `fork` + `execv` 直接拉起，进入 shell 即已开始调试。要传参数用 `--args <prog> <args...>`。
-6. **栈展开依赖 rbp 链**（`-O0` / `-fno-omit-frame-pointer`）。`next` / `finish` / `frames` / `variables` 在 `-O1+` 或省略帧指针时不可靠；CFI（`.eh_frame`）展开是下一阶段的重点。
-7. **局部变量只支持简单位置表达式**（`DW_OP_fbreg` / 寄存器 / `DW_OP_addr`），结构体、数组、指针解引用和 `<optimized out>` 还没有实现；`-O2` 下的变量视图不可信。
-8. **尚未实现**：多线程、CFI 展开、heap / ROP / Python 脚本。这些在重构路线里分阶段补齐。
+6. **栈展开默认使用 CFI**（libdwfl `.eh_frame` / `.debug_frame`），支持 `-O2`、`-fomit-frame-pointer`、信号帧和 inline 帧；无 CFI 时回退到有界、校验的 rbp 链，并显示 `[frame-pointer fallback]`。JIT / 既无 CFI 又无可靠 rbp 的代码仍可能提前停止。
+7. **局部变量使用 CFI CFA / frame registers**，支持 `DW_OP_fbreg` / 寄存器 / `DW_OP_addr` 与部分位置列表；结构体、数组、指针解引用和 `<optimized out>` 还没有实现，inline 函数的局部变量仍按物理帧解析。
+8. **尚未实现**：多线程、类型/表达式系统、heap / ROP / Python 脚本。这些在重构路线里分阶段补齐。
 9. **`Ctrl-C`**：提示符处取消当前输入行；spawn 的目标运行时会收到 `SIGINT` 并停下，attach 的目标由调试器发 `SIGSTOP` 停下；调试器自身不会被杀。后续会用 `PTRACE_SEIZE + PTRACE_INTERRUPT` 做更精确的中断。
 10. **attach 权限**：受 Yama `ptrace_scope` 限制时，只有父进程或显式 `prctl(PR_SET_PTRACER, PR_SET_PTRACER_ANY)` 的目标允许 attach；`EPERM` 会明确报出。必要时 `sudo sysctl kernel.yama.ptrace_scope=0`。
 11. **`got` 只解析 `.rela.plt`**（`R_X86_64_JUMP_SLOT`），不包括 `.rela.dyn` 的 `GLOB_DAT` 和符号版本信息；`plt` 通过扫描 `ff 25` 指令定位入口，适用于常见的 x86-64 PLT/PLT.sec 布局。
@@ -311,7 +313,8 @@ minidbg/
 │   ├── cli.cpp           # --batch / -ex / --args / --attach / --help 解析
 │   ├── target.cpp        # target 接口的 ptrace 实现（唯一允许调用 ptrace 的地方）
 │   ├── debug_info.cpp    # libdw/libdwfl PIMPL 后端：函数、行表、变量位置
-│   ├── debugger.cpp      # 核心逻辑：命令路由、断点、stop_event、源码视图、栈回溯
+│   ├── debugger.cpp      # 核心逻辑：命令路由、断点、stop_event、源码视图、栈回溯、frame cache
+│   ├── unwinder.cpp      # libdwfl CFI 栈展开 + 有界 rbp fallback
 │   ├── breakpoint.cpp    # 软件断点 (INT3)，通过 target 读写内存
 │   ├── registers.cpp     # 寄存器描述与访问，通过 target 读写
 │   ├── pwn.cpp           # x / search / nearpc / disassemble / got / plt / checksec
@@ -323,7 +326,7 @@ minidbg/
 │   ├── symbol.cpp        # 符号类型转换
 │   ├── dwarf_util.cpp    # DWARF 表达式原语（ULEB128/SLEB128 解码）
 │   ├── variables.cpp     # variables 命令：自解析 DWARF 局部变量
-│   └── stack.cpp         # stack/tele（pwndbg 风格内存转储）与 frames（rbp 链逐帧详情）
+│   └── stack.cpp         # stack/tele（pwndbg 风格内存转储）与 frames（CFI 逐帧详情）
 ├── include/
 │   ├── cli.hpp           # 命令行选项结构
 │   ├── target.hpp        # target / stop_event / resume_mode 接口
@@ -332,6 +335,7 @@ minidbg/
 │   ├── pwn.hpp           # x / search / nearpc / disassemble / got / plt / checksec 声明
 │   ├── disasm.hpp        # 反汇编接口
 │   ├── debugger.hpp      # 调试器类定义
+│   ├── unwinder.hpp      # stack_frame / unwind_result / unwinder 接口
 │   ├── breakpoint.hpp    # 断点类
 │   ├── registers.hpp     # 寄存器描述
 │   ├── utils.hpp         # 工具函数声明
@@ -342,7 +346,8 @@ minidbg/
 │   └── stack.hpp         # print_stack / print_telescope / print_frames 声明
 ├── tests/
 │   ├── unit/test_utils.cpp        # 单元测试（CLI / 字符串 / LEB128）
-│   └── integration/run_tests.py   # 编译测试目标 + 脚本化会话 + golden 断言（75 个用例）
+│   ├── unit/test_unwinder.cpp     # unwinder 边界与 fallback 单元测试
+│   └── integration/run_tests.py   # 编译测试目标 + 脚本化会话 + golden 断言（109 个用例）
 ├── examples/
 │   ├── hello.cpp         # 示例目标程序
 │   └── stacktest.cpp     # 变量 / 回溯测试目标程序（带 -g -O0）
@@ -357,6 +362,14 @@ minidbg/
 
 后端通过 libdwfl 标准查找规则读取 `.gnu_debuglink` 与本机 build-id 调试文件；不需要把 DWARF 嵌在被调试 ELF 内。缺少或无法解析调试信息时仍保留 ELF/地址模式。C++ 符号输出支持解码。
 
-本阶段没有实现通用表达式或 CFI 栈展开：变量支持基本标量、指针、fbreg/寄存器/静态地址与部分位置列表，复杂或不可用位置明确显示 unavailable；frame base 仍依赖 rbp+16，优化程序需谨慎。下一阶段是 CFI 展开。
+变量支持基本标量、指针、fbreg/寄存器/静态地址与部分位置列表，复杂或不可用位置明确显示 unavailable；frame base 已改为使用 CFI CFA / 帧寄存器，优化程序不再依赖 rbp+16。通用表达式与类型系统仍是下一阶段。
+
+### CFI 栈展开（Phase 4）
+
+`unwinder` 用 libdwfl 读取目标模块的 `.eh_frame` / `.debug_frame`，根据每个停点的寄存器状态逐帧恢复 PC、RSP、RBP 和 CFA；支持无帧指针的 `-O2` 代码、信号 trampoline 和 `DW_TAG_inlined_subroutine` inline 链。`bt` / `frames` / `variables` / `finish` / `next` 共享同一份停点 frame cache，寄存器/内存/PC 写入或 continue 会使其失效。
+
+没有 CFI 的代码（例如 `-fno-asynchronous-unwind-tables` 并移除 `.eh_frame`）会回退到有界、对齐且单调递增的 rbp 链，并在输出中标记 `[frame-pointer fallback]`；函数入口处会先读取 RSP 上的返回地址，避免把调用者的 rbp 当成当前帧。展开过程中会校验 PC 是否落在可执行映射、栈指针是否单调、帧是否成环。
+
+测试矩阵包含 20 个与 gdb 对照的 CFI 用例（O0/O2、PIE/non-PIE、有无帧指针）、`finish` / `next` 递归、信号帧、inline、stripped `.eh_frame`、无 CFI fallback 和 frame cache 失效。
 
 若用户环境设置了 `DEBUGINFOD_URLS`，libdwfl 会按该设置查找远程调试文件，首次查询可能等待网络。仅使用本地文件时可用 `DEBUGINFOD_URLS= ./build/mydbg ...`；回归测试清空该变量以避免网络影响。大型系统调试文件的首次索引也会增加启动时间。C++ 复杂名称含空格时仍受现有命令分词器限制，可用 linkage name。

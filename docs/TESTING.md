@@ -4,7 +4,7 @@
 >
 > 目标：一条命令能验证改动，关键行为有回归测试，手工测试覆盖终端交互与真实目标。
 >
-> 已验证环境：CMake 4.2.3 / GCC 15.2 / Python 3.12；系统静态 Capstone 5.0.7 与 FetchContent Capstone 5.0.3 均为 `3/3` 通过；`MINIDBG_WITH_CAPSTONE=OFF` 与 `MINIDBG_SANITIZE=ON` 也均为 `3/3`。
+> 已验证环境：CMake 4.2.3 / GCC 15.2 / Python 3.12 / libdw 0.194；普通、FetchContent Capstone、`MINIDBG_WITH_CAPSTONE=OFF`、`MINIDBG_SANITIZE=ON` 均为 `4/4` 通过（unit / unwind_edges / 109-case integration / ctrl_c）。
 
 ## 1. 一键：CMake + CTest
 
@@ -14,17 +14,18 @@ cmake --build build -j"$(nproc)"
 ctest --test-dir build --output-on-failure
 ```
 
-`ctest` 会运行三个测试：
+`ctest` 会运行四个测试：
 
 | 名称 | 内容 |
 |------|------|
 | `unit` | CLI 解析、字符串工具、LEB128 的单元测试 |
-| `integration` | 75 个脚本化用例：PIE / 非 PIE / DWARF4 / DWARF5 / 无调试信息 / 崩溃 / 参数 / attach / 信号 / x / search / GOT / PLT / checksec / 反汇编 |
+| `unwind_edges` | 合成 target 的 unwinder 边界：截断、循环、坏栈、读内存失败、无 CFI fallback |
+| `integration` | 109 个脚本化用例：PIE / 非 PIE / DWARF4 / DWARF5 / CFI / 无调试信息 / 崩溃 / 参数 / attach / 信号 / x / search / GOT / PLT / checksec / 反汇编 |
 | `ctrl_c` | 在 pty 中运行死循环目标，发送 Ctrl-C，验证回到提示符 |
 
 如果 Capstone 被找到（系统库或 FetchContent），CMake 会额外给集成测试传 `--require-disasm`，确保测到的是**真正的反汇编**，而不是无 Capstone 的降级路径。
 
-当前性能基线：普通 75 用例约 14 秒，ASan 约 45 秒；`hello` 启动约 0.09 秒。
+当前性能基线：普通 109 用例约 24 秒，ASan 约 68 秒；`hello` 启动约 0.09 秒。CFI 用例需要 `gdb` 做调用链对照，生成 stripped/no-CFI 变体需要 binutils。
 
 常用变体：
 
@@ -260,12 +261,18 @@ g++ -std=c++14 -Wall -Wextra -g -O0 \
 g++ -std=c++14 -Wall -Wextra -g -O0 -Iinclude \
     tests/unit/test_utils.cpp src/utils.cpp src/dwarf_util.cpp src/cli.cpp \
     -o build/review/unit_tests
+
+# unwinder 边界测试
+g++ -std=c++14 -Wall -Wextra -g -O0 -Iinclude \
+    tests/unit/test_unwinder.cpp src/unwinder.cpp src/registers.cpp \
+    $(pkg-config --cflags --libs libdw) -o build/review/unwind_tests
 ```
 
 然后：
 
 ```bash
 ./build/review/unit_tests
+./build/review/unwind_tests
 python3 tests/integration/run_tests.py --mydbg ./build/review/mydbg --require-disasm
 python3 tests/integration/ctrl_c.py --mydbg ./build/review/mydbg
 ```
@@ -286,14 +293,22 @@ python3 tests/integration/ctrl_c.py --mydbg ./build/review/mydbg
 
 新增的断点用例先在未实现版本验证失败，再实现并回归；覆盖多模块同名符号、已解析断点的动态库重载、隐藏单步同时触发 watchpoint、同一源码行多次写入、故障指令后的信号投递、命令块 EOF、字面文本保真与活动 INT3 内存写入。
 
-最终验收使用普通 Capstone 构建、ASan+UBSan 构建、`MINIDBG_WITH_CAPSTONE=OFF` 构建，均运行完整 CTest（unit / 75-case integration / ctrl_c）。无 Capstone 构建也不再产生 `format_bytes` 未使用函数警告。
+最终验收使用普通 Capstone 构建、ASan+UBSan 构建、`MINIDBG_WITH_CAPSTONE=OFF` 构建，均运行完整 CTest（unit / unwind_edges / 109-case integration / ctrl_c）。无 Capstone 构建也不再产生 `format_bytes` 未使用函数警告。
 
 pty 测试设置 24×80 窗口、发送 CR 回车；先等命令结果再等提示符，避免把输入重绘误认作命令执行。
 
 ## Phase 2B 验收
 
-`--filter dwarf` 覆盖 DWARF5 / 编译器默认版本 / 非 PIE / 独立 `.gnu_debuglink`、源码行断点、共享库源码 next/finish 与变量、PIE 静态变量重定位及 8 字节指针宽度。原 DWARF4 用例继续保留。执行普通、ASan/UBSan、无 Capstone 三种完整 CTest 矩阵；依赖安装 `libdw-dev libelf-dev pkg-config`。栈展开仍使用 rbp 链。
+`--filter dwarf` 覆盖 DWARF5 / 编译器默认版本 / 非 PIE / 独立 `.gnu_debuglink`、源码行断点、共享库源码 next/finish 与变量、PIE 静态变量重定位及 8 字节指针宽度。原 DWARF4 用例继续保留。执行普通、ASan/UBSan、无 Capstone 三种完整 CTest 矩阵；依赖安装 `libdw-dev libelf-dev pkg-config`。Phase 2B 当时栈展开仍使用 rbp 链，Phase 4 已改为 CFI。
 
-最终 Phase 2B 集成用例为75个（新增10个，原 DWARF5 降级用例提升为源码支持断言）。寄存器 frame-base 用例用等价的 CFA-20 / rbp-4 DWARF 表达式验证读取值为77。测试设置 DEBUGINFOD_URLS 为空，避免继承 cookie 的远程符号服务器配置。
+Phase 2B 当时集成用例为 75 个（新增 10 个，原 DWARF5 降级用例提升为源码支持断言）；Phase 4 后当前为 109 个。寄存器 frame-base 用例用等价的 CFA-20 / rbp-4 DWARF 表达式验证读取值为77。测试设置 DEBUGINFOD_URLS 为空，避免继承 cookie 的远程符号服务器配置。
 
-寄存器 frame-base 递归回归验证两个帧可具有相同 PC，但各自局部变量使用各自的 rbp 地址；不能用 PC 相等判断当前帧。DWARF2 的常见 breg6+16 frame base 也由后端识别；其他未实现的表达式返回 unavailable。大型本机 libc 调试文件导致 ASan 全套运行约4分钟，integration 超时上限为600秒，断言保持不变。
+寄存器 frame-base 递归回归验证两个帧可具有相同 PC，但各自局部变量使用各自的 rbp 地址；不能用 PC 相等判断当前帧。DWARF2 的常见 breg6+16 frame base 也由后端识别；其他未实现的表达式返回 unavailable。CFI 用例加入后 ASan 全套约 68 秒；integration 超时上限为 600 秒，断言保持不变。
+
+## Phase 4 验收（CFI）
+
+`--filter cfi` 覆盖 20 个与 gdb 逐帧对照的调用链（O0/O2 × PIE/non-PIE × 有无帧指针）、`finish` / `next` 在 `-O2 -fomit-frame-pointer` 下的递归返回、信号 trampoline、inline 链、stripped `.eh_frame`、无 CFI 的 frame-pointer fallback、函数入口未执行 prologue、以及寄存器写入后的 frame cache 失效。
+
+测试额外依赖 `gdb`（参考调用链）和 binutils（`nm` / `objcopy` / `strip` 生成变体）；CI 安装 `gdb`。`unwind_edges` 用合成 target 验证有界读取、循环检测、栈指针单调性、CFI 缺失 fallback 和错误路径，不依赖真实进程。
+
+当前完整矩阵：普通 109 用例约 24 秒；无 Capstone 约 24 秒；ASan+UBSan 约 68 秒。

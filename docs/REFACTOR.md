@@ -17,21 +17,21 @@
 | Phase 2A：module / address_space + 共享库符号 | ✅ 完成 | 主程序 + libc/ld.so 模块表、每模块 load bias、跨模块 `symbol` / `break` / `bt` |
 | Phase 3：breakpoint manager | ✅ 完成 | pending / info / delete / condition / watchpoint / commands |
 | Phase 2B：libdw + DWARF5 | ✅ 完成 | `debug_info` 接口 + libdw/libdwfl；DWARF2–5、debuglink/build-id |
-| Phase 4：CFI 展开 | ⏭ 下一步 | `-O2` / 无帧指针 |
-| Phase 5+：类型/表达式/UI/脚本 | 待做 | 见下文 |
+| Phase 4：CFI 展开 | ✅ 完成 | libdwfl `.eh_frame`/`.debug_frame`、信号帧、inline 链、rbp fallback |
+| Phase 5+：类型/表达式/UI/脚本 | ⏭ 下一步 | 见下文 |
 
 > 当前 `grep -rn "ptrace(" src/` 除了 `main.cpp` 的 `PTRACE_TRACEME`（spawn 子进程）之外，只命中 `target.cpp`。这是 Phase 1 的核心验收标准。
 
 ### 接下来的执行顺序（pwn 优先）
 
-原路线是 2B → Phase 3 → Phase 4 → Phase 5。基于"日常 pwn"目标，断点管理器和 libdw 已按下面顺序完成；当前下一步是 CFI：
+原路线是 2B → Phase 3 → Phase 4 → Phase 5。基于"日常 pwn"目标，断点管理器、libdw 和 CFI 已按下面顺序完成；当前下一步是类型/表达式：
 
 1. **断点管理器（1–2 周，✅ 已完成）**
    - pending symbol：`break printf` 在 libc 加载前就能下，加载后自动解析
    - `info breakpoints` / `delete` / `disable` / `ignore` / `condition`，以及 `commands`（silent / printf / continue）
    - watchpoint（DR0–DR3 + `PTRACE_POKEUSER`）
    - internal 临时断点统一走管理器，替换现在的 `set_breakpoint_at_address(..., true)` 手工管理
-   - 验收：启动时 `break printf` → `c` 自动命中；`info b` / `delete` / `condition` 可用；watchpoint 命中；现有 75 个用例全绿
+   - 验收：启动时 `break printf` → `c` 自动命中；`info b` / `delete` / `condition` 可用；watchpoint 命中；现有 109 个用例全绿
 
 2. **libdw + DWARF5（2–3 周，✅ 已完成）**
    - `debug_info` 接口；libdw 后端；line / function / type 查询
@@ -39,12 +39,12 @@
    - CMake / CI 接 `libdw-dev`；保留 libelfin 作为过渡或对照
    - 验收：gcc 默认 DWARF5 目标源码级可用；`bt` / `list` / `variables` 不崩；现有测试全绿
 
-3. **CFI 展开（3–4 周，⏭ 下一步）**
+3. **CFI 展开（3–4 周，✅ 已完成）**
    - `.eh_frame`（libdw 的 CFI 或 libunwind 过渡）；frame cache；inline frames
    - `bt` / `finish` / `next` 在 `-O2 -fomit-frame-pointer` 下可用
-   - 验收：与 gdb 在 20 个语料上逐帧对齐；无帧指针的 `bt` 正确
+   - 验收：与 gdb 在 20 个语料上逐帧对齐；无帧指针的 `bt` 正确（已完成，109 个集成用例）
 
-4. **类型 / 值 / 表达式（3–5 周）**
+4. **类型 / 值 / 表达式（3–5 周，⏭ 下一步）**
    - type graph、value、DWARF 位置求值、Pratt parser
    - `p` / `ptype` / `set`，条件断点复用同一套表达式
    - 重写 `variables`，支持结构体 / 数组 / 指针 / `<optimized out>`
@@ -497,7 +497,7 @@ void session::on_stop(const stop_event &);   // 分发事件 → context 渲染 
 
 **DoD**：重复 `break main` 安全；`next` 不再报"命中断点"；条件断点可用；watchpoint 能抓写越界。
 
-### Phase 4：CFI 展开（2–3 周）
+### Phase 4：CFI 展开（2–3 周）✅ 已完成
 
 - `unwinder` 接口 + frame cache；先接 libunwind，再视需要自写 `.eh_frame`。
 - `bt` / `finish` / `step_over` / `frames` 全部改用它；删除 rbp 假设。
@@ -506,7 +506,7 @@ void session::on_stop(const stop_event &);   // 分发事件 → context 渲染 
 
 **DoD**：`-O2 -fomit-frame-pointer` 下 `bt` 与 gdb 逐帧一致（20 个测试程序的语料对比）；`finish` 在任意帧可用。
 
-### Phase 5：类型、值与表达式（2–4 周）
+### Phase 5：类型、值与表达式（2–4 周）⏭ 下一步
 
 - 类型图 + `value` + DWARF 位置求值 + 表达式 parser。
 - `print`、`ptype`、`x/<n><fmt><size>`、`set var`。

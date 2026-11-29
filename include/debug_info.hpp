@@ -23,6 +23,12 @@ namespace minidbg {
         bool valid() const { return high_pc > low_pc; }
     };
 
+    struct inline_function {
+        std::string name;
+        std::string call_file;
+        unsigned call_line = 0;
+    };
+
     struct frame_base_info {
         enum class kind { cfa, reg, unavailable };
         kind type = kind::unavailable;
@@ -54,6 +60,8 @@ namespace minidbg {
         function_info find_function(uint64_t link_pc) const;
         std::vector<function_info> functions(const std::string &name) const;
         std::vector<uint64_t> source_addresses(const std::string &file, unsigned line) const;
+        // Logical inline scopes, innermost first; the physical function is excluded.
+        std::vector<inline_function> inline_chain(uint64_t link_pc) const;
         frame_base_info frame_base(uint64_t link_pc) const;
         std::vector<debug_variable> variables(uint64_t link_pc, uint64_t frame_base) const;
 

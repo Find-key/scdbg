@@ -20,6 +20,7 @@ add_executable(mydbg
     src/cli.cpp
     src/debugger.cpp
     src/debug_info.cpp
+    src/unwinder.cpp
     src/disasm.cpp
     src/maps.cpp
     src/module.cpp
@@ -128,6 +129,18 @@ if(BUILD_TESTING)
 
     add_test(NAME unit COMMAND minidbg_unit_tests)
     set_tests_properties(unit PROPERTIES ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0")
+
+    add_executable(minidbg_unwind_tests
+        tests/unit/test_unwinder.cpp src/unwinder.cpp src/registers.cpp)
+    target_include_directories(minidbg_unwind_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    target_link_libraries(minidbg_unwind_tests PRIVATE PkgConfig::LIBDW)
+    target_compile_options(minidbg_unwind_tests PRIVATE -Wall -Wextra)
+    if(MINIDBG_SANITIZE)
+        target_compile_options(minidbg_unwind_tests PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+        target_link_options(minidbg_unwind_tests PRIVATE -fsanitize=address,undefined)
+    endif()
+    add_test(NAME unwind_edges COMMAND minidbg_unwind_tests)
+    set_tests_properties(unwind_edges PROPERTIES ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0;DEBUGINFOD_URLS=")
 
     find_package(Python3 COMPONENTS Interpreter)
     if(Python3_Interpreter_FOUND)

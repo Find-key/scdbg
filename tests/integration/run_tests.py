@@ -21,6 +21,11 @@ import textwrap
 import time
 
 SOURCES = {
+    "cfi_trap": 'extern "C" __attribute__((noinline)) int cfi_trap_deeper(int x) {\n    asm volatile("int3");\n    return x + 1;\n}\nextern "C" __attribute__((noinline)) int cfi_trap_outer(int x) {\n    int result = cfi_trap_deeper(x);\n    return result + 1;\n}\nint main() { return cfi_trap_outer(3); }\n',
+    "cfi_recursive": 'extern "C" __attribute__((noinline)) int cfi_recurse(int n) {\n    int result = n;\n    if (n) result += cfi_recurse(n - 1);\n    asm volatile("" : "+r"(result));\n    return result;\n}\nint main() { return cfi_recurse(3); }\n',
+    "cfi_signal": '#include <csignal>\nextern "C" __attribute__((noinline)) void cfi_signal_stop() { asm volatile("" ::: "memory"); }\nextern "C" __attribute__((noinline)) void cfi_signal_handler(int) { cfi_signal_stop(); }\nint main() { std::signal(SIGUSR1, cfi_signal_handler); std::raise(SIGUSR1); return 0; }\n',
+    "cfi_values": 'extern "C" __attribute__((noinline)) long cfi_values(int x) {\n    volatile long local = 0x1234;\n    asm volatile("" ::: "memory");\n    return local + x;\n}\nint main() { return cfi_values(7); }\n',
+    "cfi_inline": 'extern "C" __attribute__((noinline)) int cfi_sink(int x) { asm volatile("" : "+r"(x)); return x; }\n__attribute__((always_inline)) inline int inline_inner(int x) { int result = cfi_sink(x); return result + 1; }\n__attribute__((always_inline)) inline int inline_outer(int x) { return inline_inner(x) + 2; }\nextern "C" __attribute__((noinline)) int cfi_outer(int x) { return inline_outer(x) + 3; }\nint main(int argc, char**) { return cfi_outer(argc); }\n',
     "dw5_recursive": '__attribute__((noinline)) int recurse(int n) {\n    int value = n;\n    if (n) value += recurse(n - 1);\n    return value;\n}\nint main() { return recurse(2); }\n',
     "dw5_framebase": 'int main() {\n    int value = 77;\n    return value;\n}\n',
     "dw5_values": 'int main() {\n    static int counter = 77;\n    int *p = &counter;\n    int value = *p;\n    return value;\n}\n',
@@ -297,6 +302,38 @@ def main():
     harness = Harness(mydbg, args.cxx, workdir, require_disasm=args.require_disasm)
 
     try:
+        cfi_programs = []
+        for case in range(20):
+            depth = 2 + case // 4
+            source = 'volatile int cfi_seed = 7;\n'
+            source += 'extern "C" __attribute__((noinline)) int cfi_leaf(int x) {\n    volatile int scratch[8] = {};\n    scratch[0] = x;\n    asm volatile("" ::: "memory");\n    return scratch[0] + 1;\n}\n'
+            previous = "cfi_leaf"
+            for level in range(1, depth + 1):
+                name = "cfi_level%d" % level
+                source += 'extern "C" __attribute__((noinline)) int %s(int x) {\n    int result = %s(x);\n    asm volatile("" : "+r"(result));\n    return result + %d;\n}\n' % (name, previous, level)
+                previous = name
+            source += 'int main() { return %s(cfi_seed); }\n' % previous
+            key = "cfi_case_%02d" % case
+            SOURCES[key] = source
+            flags = ["-g", "-gdwarf-5", "-fno-optimize-sibling-calls",
+                     "-O0" if case % 4 < 2 else "-O2",
+                     "-fno-omit-frame-pointer" if case % 4 == 0 else "-fomit-frame-pointer"]
+            flags += ["-no-pie", "-fno-pie"] if case % 2 == 0 else ["-fPIE", "-pie"]
+            cfi_programs.append((harness.build(key, key, flags), depth))
+        harness.build("cfi_values", "cfi_values", ["-g", "-O0", "-fomit-frame-pointer"])
+        harness.build("cfi_trap", "cfi_trap", ["-g", "-O0", "-fomit-frame-pointer"])
+        harness.build("cfi_recursive", "cfi_recursive", ["-g", "-O2", "-fomit-frame-pointer", "-fno-optimize-sibling-calls"])
+        harness.build("cfi_stripped", "cfi_case_02", ["-g0", "-O2", "-fomit-frame-pointer",
+                      "-fno-optimize-sibling-calls", "-no-pie", "-fno-pie"])
+        stripped_symbols = subprocess.check_output(["nm", harness.programs["cfi_stripped"]], text=True)
+        stripped_leaf = int(re.search(r"^([0-9a-f]+) \w cfi_leaf$", stripped_symbols, re.M)[1], 16)
+        subprocess.run(["strip", "--strip-all", harness.programs["cfi_stripped"]], check=True)
+        harness.build("cfi_signal", "cfi_signal", ["-g", "-O2", "-fomit-frame-pointer", "-fno-optimize-sibling-calls"])
+        harness.build("cfi_nocfi", "cfi_case_03", ["-g0", "-O0", "-fno-omit-frame-pointer",
+                      "-fno-asynchronous-unwind-tables", "-fno-unwind-tables", "-fcf-protection=none", "-no-pie", "-fno-pie"])
+        subprocess.run(["objcopy", "--remove-section=.eh_frame", "--remove-section=.eh_frame_hdr",
+                        harness.programs["cfi_nocfi"]], check=True)
+        harness.build("cfi_inline", "cfi_inline", ["-g", "-O2", "-fomit-frame-pointer", "-fno-optimize-sibling-calls"])
         harness.build("hello_dwarf4", "hello", DWARF4)
         harness.build("bp_loop", "bp_loop", DWARF4)
         harness.build("bp_store", "bp_store", DWARF4 + ["-no-pie", "-fno-pie"])
@@ -992,7 +1029,131 @@ def main():
         require(code == 0 and len(values) >= 2 and values[0] != values[1],
                 "recursive frames with identical PC reused active rbp", output)
 
-    tests = [
+    def cfi_names(output, gdb=False):
+        pattern = (r"^#\d+\s+(?:0x[0-9a-f]+\s+in\s+)?(cfi_\w+|main)\b" if gdb else
+                   r"^frame #\d+: 0x[0-9a-f]+ in (cfi_\w+|main)\b")
+        return re.findall(pattern, output, re.M)
+
+    def test_cfi_case(case):
+        program, depth = cfi_programs[case]
+        code, output = harness.run(program, ["break cfi_leaf", "c", "bt"])
+        expected = ["cfi_leaf"] + ["cfi_level%d" % i for i in range(1, depth + 1)] + ["main"]
+        require(code == 0 and cfi_names(output) == expected,
+                "CFI call chain is incomplete: " + str(expected), output)
+        env = os.environ.copy()
+        env["DEBUGINFOD_URLS"] = ""
+        reference = subprocess.run(["gdb", "-nx", "-nh", "--batch", "-ex", "set debuginfod enabled off",
+            "-ex", "break cfi_leaf", "-ex", "run", "-ex", "bt", "--args", program],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=30, env=env)
+        require(reference.returncode == 0 and cfi_names(reference.stdout, True) == expected,
+                "GDB reference call chain differs", reference.stdout)
+
+    def test_cfi_finish():
+        program, _ = cfi_programs[3]
+        code, output = harness.run(program, ["break cfi_leaf", "c", "finish", "bt"])
+        require(code == 0 and cfi_names(output)[0:1] == ["cfi_level1"],
+                "optimized finish failed to reach physical caller", output)
+
+    def test_cfi_next():
+        program, _ = cfi_programs[3]
+        code, output = harness.run(program, ["break cfi_level1", "c", "n", "bt"])
+        require(code == 0 and cfi_names(output)[0:1] == ["cfi_level1"],
+                "optimized next entered callee or lost caller", output)
+
+    def test_cfi_variables():
+        code, output = harness.run(harness.programs["cfi_values"], [
+            "break %s:3" % harness.sources["cfi_values"], "c", "vars", "frames"])
+        require(code == 0 and re.search(r"local @ 0x[0-9a-f]+ = 0x1234", output),
+                "frameless local address did not use CFI CFA", output)
+
+    def test_cfi_inline():
+        code, output = harness.run(harness.programs["cfi_inline"], ["break cfi_sink", "c", "bt"])
+        require(code == 0 and "inline_inner" in output and "inline_outer" in output and "[inline]" in output,
+                "optimized inline chain missing", output)
+
+    def test_cfi_cache_register_write():
+        program, _ = cfi_programs[3]
+        code, output = harness.run(program, ["break cfi_leaf", "c", "bt", "register write rsp 0",
+                                            "register read rsp", "bt"])
+        require(code == 0 and "0x0\n" in output, "register write failed", output)
+        after = output.split("0x0\n", 1)[1]
+        require("cfi_level1" not in after, "register write reused stale frame cache", output)
+
+    def test_cfi_signal_frame():
+        code, output = harness.run(harness.programs["cfi_signal"], ["break cfi_signal_stop", "c",
+            "signal 10", "bt", "finish", "bt"])
+        require(code == 0 and "cfi_signal_handler" in output and "main" in cfi_names(output),
+                "CFI did not unwind through signal trampoline", output)
+
+    def test_cfi_missing_fallback():
+        program = harness.programs["cfi_nocfi"]
+        symbols = subprocess.check_output(["nm", program], text=True)
+        address = int(re.search(r"^([0-9a-f]+) \w cfi_leaf$", symbols, re.M)[1], 16) + 4
+        code, output = harness.run(program, ["break *0x%x" % address, "c", "bt", "frames"])
+        require(code == 0 and cfi_names(output)[:4] == ["cfi_leaf", "cfi_level1", "cfi_level2", "main"],
+                "validated frame-pointer fallback lost callers", output)
+
+    def test_cfi_missing_entry():
+        program = harness.programs["cfi_nocfi"]
+        symbols = subprocess.check_output(["nm", program], text=True)
+        address = int(re.search(r"^([0-9a-f]+) \w cfi_leaf$", symbols, re.M)[1], 16)
+        code, output = harness.run(program, ["break *0x%x" % address, "c", "bt", "finish", "bt"])
+        require(code == 0 and cfi_names(output)[:5] == ["cfi_leaf", "cfi_level1", "cfi_level2", "main", "cfi_level1"],
+                "no-CFI function entry inherited rbp skipped immediate caller", output)
+
+    def test_cfi_entry_prologue():
+        program, depth = cfi_programs[2]
+        symbols = subprocess.check_output(["nm", program], text=True)
+        address = int(re.search(r"^([0-9a-f]+) \w cfi_leaf$", symbols, re.M)[1], 16)
+        code, output = harness.run(program, ["break *0x%x" % address, "c", "bt", "finish", "bt"])
+        names = cfi_names(output)
+        require(code == 0 and names[:depth + 2] == ["cfi_leaf", "cfi_level1", "cfi_level2", "main"]
+                and names[depth + 2:depth + 3] == ["cfi_level1"],
+                "CFI could not unwind/finish at unexecuted prologue", output)
+
+    def test_cfi_finish_recursive():
+        code, output = harness.run(harness.programs["cfi_recursive"], ["break cfi_recurse", "ignore 1 1",
+            "c", "delete 1", "finish", "bt"])
+        require(code == 0 and cfi_names(output) == ["cfi_recurse", "main"],
+                "finish stopped at a deeper recursive return sharing the same address", output)
+
+    def test_cfi_stripped():
+        code, output = harness.run(harness.programs["cfi_stripped"], [
+            "break *0x%x" % stripped_leaf, "c", "bt"])
+        frames = re.findall(r"^frame #\d+: 0x[0-9a-f]+", output, re.M)
+        require(code == 0 and len(frames) >= 4, "stripped ELF .eh_frame lost physical callers", output)
+
+    def test_cfi_next_inferior_trap():
+        code, output = harness.run(harness.programs["cfi_trap"], ["break cfi_trap_outer", "c", "n", "bt"])
+        require(code == 0 and cfi_names(output)[:1] == ["cfi_trap_deeper"],
+                "next resumed past an inferior SIGTRAP", output)
+
+    def test_cfi_next_user_breakpoint():
+        code, output = harness.run(cfi_programs[3][0], ["break cfi_level1", "c", "break cfi_leaf", "n", "bt"])
+        require(code == 0 and cfi_names(output)[:1] == ["cfi_leaf"],
+                "next ignored a user breakpoint in deeper frame", output)
+
+    def test_cfi_finish_user_breakpoint():
+        code, output = harness.run(harness.programs["cfi_recursive"], ["break cfi_recurse", "ignore 1 1",
+            "c", "condition 1 $rdi == 1", "finish", "bt", "info b"])
+        require(code == 0 and cfi_names(output)[:3] == ["cfi_recurse", "cfi_recurse", "cfi_recurse"]
+                and "hits=3" in output, "finish ignored or recounted deeper user breakpoint", output)
+
+    tests = [("cfi_gdb_case_%02d" % case, lambda case=case: test_cfi_case(case)) for case in range(20)] + [
+        ("cfi_finish_optimized", test_cfi_finish),
+        ("cfi_next_optimized", test_cfi_next),
+        ("cfi_variables_omit_frame_pointer", test_cfi_variables),
+        ("cfi_inline_chain", test_cfi_inline),
+        ("cfi_cache_register_write", test_cfi_cache_register_write),
+        ("cfi_signal_frame", test_cfi_signal_frame),
+        ("cfi_missing_fallback", test_cfi_missing_fallback),
+        ("cfi_missing_entry", test_cfi_missing_entry),
+        ("cfi_entry_prologue", test_cfi_entry_prologue),
+        ("cfi_finish_recursive", test_cfi_finish_recursive),
+        ("cfi_stripped", test_cfi_stripped),
+        ("cfi_next_inferior_trap", test_cfi_next_inferior_trap),
+        ("cfi_next_user_breakpoint", test_cfi_next_user_breakpoint),
+        ("cfi_finish_user_breakpoint", test_cfi_finish_user_breakpoint),
         ("dwarf5_session", test_dwarf5_session),
         ("dwarf_default_session", test_dwarf_default_session),
         ("dwarf5_nopie_session", test_dwarf5_nopie_session),

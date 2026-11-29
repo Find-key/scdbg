@@ -8,6 +8,7 @@
 #include <exception>
 #include <iostream>
 #include <string>
+#include <stdexcept>
 #include <vector>
 
 namespace minidbg {
@@ -36,13 +37,7 @@ namespace minidbg {
                     value |= std::uint64_t(bytes[i]) << (i * 8);
             } else if (variable.kind == debug_variable::location::reg) {
                 std::cout << " (in reg " << std::dec << variable.regnum << ")";
-                try {
-                    value = get_register_value_from_dwarf_register(dbg.get_target(),
-                                                                  variable.regnum);
-                } catch (const std::exception &) {
-                    std::cout << " = <unavailable>\n";
-                    return;
-                }
+                value = variable.value;
             }
             if (size < sizeof(value)) value &= (std::uint64_t(1) << (size * 8)) - 1;
             std::cout << " = 0x" << std::hex << value << " (" << std::dec << size
@@ -54,9 +49,11 @@ namespace minidbg {
         const auto pc = dbg.get_pc();
         try {
             (void)dbg.get_function_from_pc(pc);
-            // Frame-pointer unwinding remains the fallback until CFI support is added.
-            const auto frame_base = get_register_value(dbg.get_target(), reg::rbp) + 16;
-            const auto variables = dbg.variables_at(pc, frame_base);
+            const auto &snapshot = dbg.stack_frames();
+            if (snapshot.frames.empty())
+                throw std::runtime_error(snapshot.error.empty() ? "no current frame" : snapshot.error);
+            const auto &frame = snapshot.frames.front();
+            const auto variables = dbg.variables_at(frame.lookup_pc, frame.cfa_known ? frame.cfa : 0);
             for (const auto &variable : variables) print_one_variable(dbg, variable);
             if (variables.empty()) std::cout << "(no local variables at this scope)\n";
         } catch (const std::exception &e) {

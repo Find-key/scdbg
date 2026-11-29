@@ -5,6 +5,7 @@
 #include "module.hpp"
 #include "symbol.hpp"
 #include "target.hpp"
+#include "unwinder.hpp"
 
 #include <elf++.hh>
 
@@ -84,6 +85,11 @@ namespace minidbg {
 
         void print_backtrace();
 
+        // One physical-frame snapshot per stopped target state, shared by every consumer.
+        const unwind_result &stack_frames();
+        std::vector<inline_function> inline_frames_at(std::uint64_t runtime_pc);
+        void invalidate_frames();
+
         std::uint64_t get_offset_pc();
 
         std::vector<symbol> lookup_symbol(const std::string &name);
@@ -120,6 +126,8 @@ namespace minidbg {
         breakpoint_manager m_breakpoints;
         int m_loader_breakpoint{0};
         bool m_auto_resume{false};
+        bool m_user_breakpoint_stop{false};
+        std::vector<int> m_stop_breakpoints;
         bool m_stepping_breakpoint{false};
         bool m_interrupted_step{false};
         int m_defining_commands{0};
@@ -140,6 +148,8 @@ namespace minidbg {
         bool m_quit{false};
 
         stop_event m_last_stop;
+        unwind_result m_frame_cache;
+        bool m_frames_valid{false};
     };
 } // namespace minidbg
 

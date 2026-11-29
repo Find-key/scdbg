@@ -422,6 +422,71 @@ namespace minidbg {
         return result;
     }
 
+    std::vector<inline_function> debug_info::inline_chain(uint64_t link_pc) const {
+        m_impl->ensure_loaded();
+        std::vector<inline_function> result;
+        const auto *record = m_impl->function_at(link_pc);
+        if (!record)
+            return result;
+        Dwarf_Die cu = record->cu;
+        Dwarf_Die *raw_scopes = nullptr;
+        int count = dwarf_getscopes(&cu, link_pc, &raw_scopes);
+        std::unique_ptr<Dwarf_Die, decltype(&std::free)> scopes(raw_scopes, &std::free);
+        if (count <= 0)
+            return result;
+
+        // Recover the lexical parents of the innermost active scope as well:
+        // dwarf_getscopes may omit enclosing inline instances from its result.
+        Dwarf_Die *raw_parents = nullptr;
+        int parent_count = dwarf_getscopes_die(&raw_scopes[0], &raw_parents);
+        std::unique_ptr<Dwarf_Die, decltype(&std::free)> parents(raw_parents, &std::free);
+        auto *chain = parent_count > 0 ? raw_parents : raw_scopes;
+        int chain_count = parent_count > 0 ? parent_count : count;
+        Dwarf_Files *files = nullptr;
+        std::size_t file_count = 0;
+        dwarf_getsrcfiles(&cu, &files, &file_count);
+        const auto compilation_dir = attribute_string(cu, DW_AT_comp_dir);
+        for (int i = 0; i < chain_count; ++i) {
+            auto &die = chain[i];
+            if (dwarf_tag(&die) != DW_TAG_inlined_subroutine ||
+                dwarf_haspc(&die, link_pc) != 1)
+                continue;
+            inline_function frame;
+            frame.name = attribute_string(die, DW_AT_linkage_name);
+            if (frame.name.empty())
+                frame.name = attribute_string(die, DW_AT_MIPS_linkage_name);
+            if (frame.name.empty())
+                frame.name = attribute_string(die, DW_AT_name);
+            if (frame.name.empty())
+                continue;
+
+            // Call-site attributes belong to this concrete inline instance,
+            // rather than to its abstract origin or declaration.
+            Dwarf_Attribute attr;
+            Dwarf_Word index = 0, line = 0;
+            auto *call_file = dwarf_attr(&die, DW_AT_call_file, &attr);
+            if (files && call_file && dwarf_formudata(call_file, &index) == 0 &&
+                index < file_count) {
+                // libdw preserves the producer's file indices, including the
+                // DWARF4 reserved slot zero and DWARF5's valid zero index.
+                const char *file = dwarf_filesrc(files, static_cast<std::size_t>(index),
+                                               nullptr, nullptr);
+                if (file) {
+                    frame.call_file = file;
+                    if (!frame.call_file.empty() && frame.call_file.front() != '/' &&
+                        !compilation_dir.empty())
+                        frame.call_file = compilation_dir + "/" + frame.call_file;
+                }
+            }
+            auto *call_line = dwarf_attr(&die, DW_AT_call_line, &attr);
+            if (call_line && dwarf_formudata(call_line, &line) == 0 &&
+                line <= std::numeric_limits<unsigned>::max())
+                frame.call_line = static_cast<unsigned>(line);
+            result.push_back(std::move(frame));
+        }
+        return result;
+    }
+
     frame_base_info debug_info::frame_base(uint64_t link_pc) const {
         m_impl->ensure_loaded();
         frame_base_info result;

@@ -2,12 +2,13 @@
 
 本项目的重要变更都记录在这里。格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
-> 版本说明：仓库目前还没有打 tag。`[Unreleased]` 对应 2026-11-29 的工作区状态（Phase 0–2B 重构、Phase 3 断点管理器）；`0.1.0` 是 2026-08 的初始可用版本。
+> 版本说明：仓库目前还没有打 tag。`[Unreleased]` 对应 2026-11-29 的工作区状态（Phase 0–4：稳定化、target/module、断点管理器、libdw/DWARF5、CFI）；`0.1.0` 是 2026-08 的初始可用版本。
 
 ## [Unreleased] — 2026-11-29
 
 ### Added
 
+- **Phase 4 CFI**：`unwinder` 基于 libdwfl 的 `.eh_frame` / `.debug_frame`，支持信号帧、inline 帧、`-O2` / `-fomit-frame-pointer`；无 CFI 时使用有界、校验的 rbp 链 fallback。`bt` / `finish` / `next` / `frames` / `variables` 共享每停点 frame cache。新增 34 个集成用例和 `unwind_edges` 单元测试，总计 109 个集成用例。
 - **Phase 2B**：libdw/libdwfl `debug_info` 后端、DWARF2–5、共享库源码/变量、独立 debuglink/build-id 查找；公共查询数据不含第三方 DWARF 类型。新增 10 个集成用例，总计 75 个。
 - `info sharedlibrary`、`info line [address]`、`list [address]` 源码与模块查询；C++ 符号解码。
 
@@ -28,7 +29,7 @@
 - **模块表 / address_space**：主程序 + libc + ld.so + 其他共享库；每个模块独立 load bias；跨模块 `symbol` / `break <func>` / `bt` / `stack` 符号化。
 - **测试体系**：
   - 单元测试（CLI / 字符串 / LEB128）
-  - 75 个集成用例（PIE / 非 PIE / DWARF4 / DWARF5 / 无调试信息 / 崩溃 / 参数 / attach / 信号 / x / search / GOT / PLT / checksec / 反汇编 / libc 符号 / 断点管理器）
+  - 109 个集成用例（PIE / 非 PIE / DWARF4 / DWARF5 / 无调试信息 / 崩溃 / 参数 / attach / 信号 / x / search / GOT / PLT / checksec / 反汇编 / libc 符号 / 断点管理器 / CFI）
   - `ctrl_c` pty 测试
   - CTest / GitHub Actions / `MINIDBG_SANITIZE` ASan+UBSan 选项
 - **文档**：`docs/REFACTOR.md`、`docs/TESTING.md`、`docs/DEPENDENCIES.md`。
@@ -45,7 +46,7 @@
 - 行号断点在循环条件等“一行多个行表项”的情况下只取第一个位置。
 - 内存读取会覆盖断点处被 `INT3` 替换的原始字节，`x` / `nearpc` 不会把 `0xcc` 当作代码显示出来。
 - CMake 默认优先系统 Capstone，找不到时 FetchContent 固定 `5.0.3`；可关闭。
-- **性能**：`debug_info` 改为按需解析；`bt` / `stack` 对尚未加载 DWARF 的共享库优先使用 ELF 符号；`find_line` 改为二分；`next` 的内部断点批量建立。hello 启动约 0.09s，普通 75 用例约 14s，ASan 约 45s。
+- **性能**：`debug_info` 改为按需解析；`bt` / `stack` 对尚未加载 DWARF 的共享库优先使用 ELF 符号；`find_line` 改为二分；`next` 的内部断点批量建立。hello 启动约 0.09s，普通 109 用例约 24s，ASan 约 68s。
 
 ### Fixed
 

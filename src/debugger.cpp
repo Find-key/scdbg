@@ -156,6 +156,7 @@ namespace minidbg {
     }
 
     void debugger::terminate_inferior() {
+        invalidate_frames();
         if (m_exited || m_detached || !m_target || !m_target->alive()) {
             return;
         }
@@ -452,6 +453,7 @@ namespace minidbg {
                     std::cerr << "error: invalid value: " << args[3] << "\n";
                     return false;
                 }
+                invalidate_frames();
                 if (!set_register_value(*m_target, r, value)) {
                     std::cerr << "error: failed to write register " << args[2] << "\n";
                     return false;
@@ -628,6 +630,7 @@ namespace minidbg {
                 std::cerr << "error: PTRACE_DETACH failed: " << std::strerror(errno) << "\n";
                 return false;
             }
+            invalidate_frames();
             m_detached = true;
             std::cout << "Detached from process " << m_pid << ".\n";
         } else if (is_prefix(command, "signal")) {
@@ -678,6 +681,7 @@ namespace minidbg {
             // step must be presented to the user rather than resumed over.
             if (is_exited()) return;
             if (m_interrupted_step) return;
+            invalidate_frames();
             if (!m_target->resume(resume_mode::cont, delivery))
                 throw std::runtime_error("failed to continue target: " + std::string(std::strerror(errno)));
             delivery = signal_delivery{};
@@ -892,6 +896,7 @@ namespace minidbg {
     }
 
     void debugger::write_memory(std::uint64_t address, std::uint64_t value) {
+        invalidate_frames();
         m_breakpoints.write_word(address, value);
     }
 
@@ -900,6 +905,7 @@ namespace minidbg {
     }
 
     void debugger::set_pc(std::uint64_t pc) {
+        invalidate_frames();
         if (!set_register_value(*m_target, reg::rip, pc))
             throw std::runtime_error("failed to set rip");
     }
@@ -912,6 +918,7 @@ namespace minidbg {
         m_breakpoints.suspend(pc);
         m_stepping_breakpoint = true;
         try {
+            invalidate_frames();
             if (!m_target->resume(resume_mode::step_insn, signal_delivery{}))
                 throw std::runtime_error("failed to single-step over breakpoint");
             wait_for_signal();
@@ -928,6 +935,7 @@ namespace minidbg {
     }
 
     void debugger::wait_for_signal() {
+        invalidate_frames();
         if (is_exited()) {
             return;
         }
@@ -941,6 +949,8 @@ namespace minidbg {
 
         m_last_stop = event;
         m_auto_resume = false;
+        m_user_breakpoint_stop = false;
+        m_stop_breakpoints.clear();
 
         if (event.type == stop_event::kind::exited) {
             m_exited = true;
@@ -1031,30 +1041,38 @@ namespace minidbg {
         auto *mod = m_modules.find(runtime_pc);
         if (!mod || !mod->debug || !mod->debug->available())
             throw std::runtime_error("DWARF debug information is unavailable for this module");
+        const auto &snapshot = stack_frames();
+        const stack_frame *frame = nullptr;
+        for (const auto &candidate : snapshot.frames) {
+            if (candidate.lookup_pc == runtime_pc &&
+                ((candidate.cfa_known && candidate.cfa == frame_base) ||
+                 (!candidate.cfa_known && frame_base == 0 && &candidate == &snapshot.frames.front()))) {
+                frame = &candidate;
+                break;
+            }
+        }
         const auto link_pc = mod->unrelocate(runtime_pc);
         const auto base_info = mod->debug->frame_base(link_pc);
         const auto cfa = frame_base;
-        bool base_available = base_info.type == frame_base_info::kind::cfa;
-        if (base_info.type == frame_base_info::kind::reg) {
-            if (base_info.regnum == 6) {
-                // The supplied CFA identifies this frame even when recursive
-                // frames share the same PC. Its saved rbp is always CFA - 16.
-                frame_base = cfa - 16;
-                base_available = true;
-            } else if (runtime_pc == get_pc() &&
-                       cfa == get_register_value(*m_target, reg::rbp) + 16) {
-                try {
-                    frame_base = get_register_value_from_dwarf_register(*m_target,
-                                                                        base_info.regnum);
-                    base_available = true;
-                } catch (const std::exception &) {}
-            }
+        bool base_available = frame && frame->cfa_known &&
+                              base_info.type == frame_base_info::kind::cfa;
+        if (frame && base_info.type == frame_base_info::kind::reg &&
+            base_info.regnum < frame->known.size() && frame->known[base_info.regnum]) {
+            frame_base = frame->registers[base_info.regnum];
+            base_available = true;
         }
         auto variables = mod->debug->variables(link_pc, frame_base);
         for (auto &variable : variables) {
             if (variable.has_cfa_offset) {
                 if (!base_available) variable.kind = debug_variable::location::unavailable;
-                else variable.cfa_offset += static_cast<std::int64_t>(frame_base - cfa);
+                else if (frame->cfa_known)
+                    variable.cfa_offset += static_cast<std::int64_t>(frame_base - cfa);
+                if (!frame || !frame->cfa_known) variable.has_cfa_offset = false;
+            }
+            if (variable.kind == debug_variable::location::reg) {
+                if (frame && variable.regnum < frame->known.size() && frame->known[variable.regnum])
+                    variable.value = frame->registers[variable.regnum];
+                else variable.kind = debug_variable::location::unavailable;
             }
             if (variable.relocate) {
                 variable.address = mod->relocate(variable.address);
@@ -1138,6 +1156,7 @@ namespace minidbg {
     }
 
     void debugger::process_breakpoint_hits(const std::vector<int> &ids, std::uintptr_t pc, bool watch) {
+        m_stop_breakpoints = ids;
         bool stop = false, show_source = false;
         for (int id : ids) {
             auto &bp = m_breakpoints.get(id);
@@ -1163,7 +1182,10 @@ namespace minidbg {
                     }
                 }
             }
-            if (!continued) stop = true;
+            if (!continued) {
+                stop = true;
+                m_user_breakpoint_stop = true;
+            }
         }
         m_auto_resume = !stop;
         if (show_source) {
@@ -1200,6 +1222,7 @@ namespace minidbg {
         if (is_exited()) {
             return;
         }
+        invalidate_frames();
         if (!m_target->resume(resume_mode::step_insn, signal_delivery{})) {
             std::cerr << "error: PTRACE_SINGLESTEP failed: " << std::strerror(errno) << "\n";
             return;
@@ -1221,17 +1244,31 @@ namespace minidbg {
             return;
         }
 
-        const std::uint64_t frame_pointer = get_register_value(*m_target, reg::rbp);
-        std::uint64_t return_address = 0;
-        if (frame_pointer == 0 || !try_read_memory(frame_pointer + 8, return_address) ||
-            return_address == 0) {
-            std::cerr << "error: cannot determine the return address (bad rbp?)\n";
+        const auto &snapshot = stack_frames();
+        const auto return_address = snapshot.frames.empty() ? 0 : snapshot.frames.front().return_address;
+        if (return_address == 0) {
+            std::cerr << "error: cannot determine the return address";
+            if (!snapshot.error.empty()) std::cerr << ": " << snapshot.error;
+            std::cerr << "\n";
             return;
         }
 
+        const auto expected_sp = snapshot.frames.front().cfa;
+        const bool expected_sp_known = snapshot.frames.front().cfa_known;
         const int temporary = m_breakpoints.create({return_address}, "", true);
-        try { continue_execution(); }
-        catch (...) { m_breakpoints.erase(temporary); throw; }
+        try {
+            do {
+                continue_execution();
+                // Recursive calls can return through the same instruction. The
+                // selected physical frame is gone only when its CFA is reached.
+                if (is_exited() || m_interrupted_step || m_user_breakpoint_stop ||
+                    m_last_stop.type != stop_event::kind::trap ||
+                    std::find(m_stop_breakpoints.begin(), m_stop_breakpoints.end(), temporary) ==
+                        m_stop_breakpoints.end() || get_pc() != return_address ||
+                    !expected_sp_known || get_register_value(*m_target, reg::rsp) >= expected_sp)
+                    break;
+            } while (true);
+        } catch (...) { m_breakpoints.erase(temporary); throw; }
         m_breakpoints.erase(temporary);
     }
 
@@ -1280,6 +1317,8 @@ namespace minidbg {
         }
 
         int temporary = 0;
+        std::uint64_t initial_cfa = 0;
+        bool initial_cfa_known = false;
         try {
             const auto pc = get_pc();
             const auto func = get_function_from_pc(pc);
@@ -1304,11 +1343,15 @@ namespace minidbg {
                     break;
             }
 
-            const std::uint64_t frame_pointer = get_register_value(*m_target, reg::rbp);
-            std::uint64_t return_address = 0;
-            if (frame_pointer != 0 && try_read_memory(frame_pointer + 8, return_address) &&
-                return_address != 0)
-                addresses.push_back(return_address);
+            const auto &snapshot = stack_frames();
+            if (!snapshot.frames.empty()) {
+                initial_cfa = snapshot.frames.front().cfa;
+                initial_cfa_known = snapshot.frames.front().cfa_known;
+                if (snapshot.frames.front().return_address != 0)
+                    addresses.push_back(snapshot.frames.front().return_address);
+            }
+            if (addresses.empty())
+                throw std::runtime_error("no source step location or known return address");
 
             temporary = m_breakpoints.create(std::move(addresses), "", true);
         } catch (const std::exception &e) {
@@ -1318,7 +1361,18 @@ namespace minidbg {
         }
 
         try {
-            continue_execution();
+            do {
+                continue_execution();
+                if (is_exited() || m_interrupted_step || m_user_breakpoint_stop ||
+                    m_last_stop.type != stop_event::kind::trap || !initial_cfa_known ||
+                    std::find(m_stop_breakpoints.begin(), m_stop_breakpoints.end(), temporary) ==
+                        m_stop_breakpoints.end())
+                    break;
+                const auto &current = stack_frames();
+                if (current.frames.empty() || !current.frames.front().cfa_known ||
+                    current.frames.front().cfa >= initial_cfa)
+                    break;
+            } while (true);
         } catch (...) {
             m_breakpoints.erase(temporary);
             throw;
@@ -1336,38 +1390,52 @@ namespace minidbg {
         for (int id : ids) m_breakpoints.erase(id);
     }
 
+    void debugger::invalidate_frames() {
+        m_frames_valid = false;
+        m_frame_cache = {};
+    }
+
+    const unwind_result &debugger::stack_frames() {
+        if (!m_frames_valid) {
+            if (is_exited()) m_frame_cache = {{}, "the program is not being run", false};
+            else m_frame_cache = unwinder{}.unwind(*m_target);
+            m_frames_valid = true;
+        }
+        return m_frame_cache;
+    }
+
+    std::vector<inline_function> debugger::inline_frames_at(std::uint64_t runtime_pc) {
+        auto *mod = m_modules.find(runtime_pc);
+        if (!mod || !mod->debug ||
+            (!mod->is_main && !mod->has_debug_section() && !mod->debug->loaded()))
+            return {};
+        auto chain = mod->debug->inline_chain(mod->unrelocate(runtime_pc));
+        for (auto &frame : chain) frame.name = demangle(frame.name);
+        return chain;
+    }
+
     void debugger::print_backtrace() {
         if (is_exited()) {
             std::cerr << "The program is not being run.\n";
             return;
         }
-
-        std::uint64_t pc = get_pc();
-        std::uint64_t frame_pointer = get_register_value(*m_target, reg::rbp);
-
-        for (int frame = 0; frame < 128; ++frame) {
-            const std::string name = symbolize(pc);
-            std::cout << "frame #" << std::dec << frame << ": 0x" << std::hex << pc;
-            if (!name.empty()) {
-                std::cout << " in " << name;
+        const auto &snapshot = stack_frames();
+        for (std::size_t index = 0; index < snapshot.frames.size(); ++index) {
+            const auto &frame = snapshot.frames[index];
+            for (const auto &inlined : inline_frames_at(frame.lookup_pc)) {
+                std::cout << "  [inline] " << demangle(inlined.name);
+                if (!inlined.call_file.empty())
+                    std::cout << " at " << inlined.call_file << ":" << inlined.call_line;
+                std::cout << "\n";
             }
+            const auto name = symbolize(frame.lookup_pc);
+            std::cout << "frame #" << std::dec << index << ": 0x" << std::hex << frame.pc;
+            if (!name.empty()) std::cout << " in " << name;
+            if (frame.fallback) std::cout << " [frame-pointer fallback]";
             std::cout << std::dec << "\n";
-
-            std::uint64_t return_address = 0;
-            std::uint64_t next_frame_pointer = 0;
-            if (frame_pointer == 0 || !try_read_memory(frame_pointer + 8, return_address) ||
-                return_address == 0) {
-                break;
-            }
-            if (!try_read_memory(frame_pointer, next_frame_pointer) || next_frame_pointer == 0) {
-                break;
-            }
-
-            pc = return_address;
-            frame_pointer = next_frame_pointer;
         }
-
-        std::cout << std::dec;
+        if (!snapshot.error.empty()) std::cout << "  (unwind stopped: " << snapshot.error << ")\n";
+        if (snapshot.truncated) std::cout << "  (backtrace truncated)\n";
     }
 
     std::uint64_t debugger::get_offset_pc() {
@@ -1458,6 +1526,7 @@ namespace minidbg {
     }
 
     void debugger::refresh_modules() {
+        invalidate_frames();
         if (is_exited()) {
             return;
         }

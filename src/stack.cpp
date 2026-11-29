@@ -18,27 +18,8 @@
 
 namespace minidbg {
     namespace {
-        constexpr int kMaxFrames = 64;
         constexpr int kDefaultCount = 16;
         constexpr int kMaxTelescopeDepth = 4;
-
-        struct frame_info {
-            uint64_t pc = 0;
-            uint64_t rbp = 0;
-            uint64_t ret = 0;
-            function_info func;
-            bool symbolized = false;
-        };
-
-        std::string frame_name(const frame_info &f) {
-            if (!f.symbolized)
-                return "<unknown>";
-            try {
-                return f.func.name;
-            } catch (const std::exception &) {
-                return "<unnamed>";
-            }
-        }
 
         std::string offset_suffix(int64_t off) {
             if (off == 0)
@@ -163,87 +144,48 @@ namespace minidbg {
     }
 
     void print_frames(debugger &dbg) {
-        uint64_t pc = dbg.get_pc();
-        if (!dbg.dwarf_ok_at(pc)) {
-            std::cout << "DWARF debug information is unavailable.\n";
-            return;
-        }
-
-        std::vector<frame_info> frames;
-        uint64_t rbp = get_register_value(dbg.get_target(), reg::rbp);
-
-        while ((int)frames.size() < kMaxFrames) {
-            frame_info f;
-            f.pc = pc;
-            f.rbp = rbp;
-            try {
-                auto func = dbg.get_function_from_pc(pc);
-                if (func.valid() && !func.name.empty()) {
-                    f.func = func;
-                    f.symbolized = true;
-                }
-            } catch (const std::exception &) {
-            }
-            if (f.symbolized) {
-                uint64_t ret = 0;
-                if (!dbg.try_read_memory(f.rbp + 8, ret)) {
-                    frames.push_back(f);
-                    break;
-                }
-                f.ret = ret;
-            }
-            frames.push_back(f);
-            if (!f.symbolized || f.ret == 0)
-                break;
-            pc = f.ret;
-            uint64_t next_rbp = 0;
-            if (!dbg.try_read_memory(f.rbp, next_rbp) || next_rbp == 0)
-                break;
-            rbp = next_rbp;
-        }
-
-        uint64_t rsp = get_register_value(dbg.get_target(), reg::rsp);
-
-        std::cout << "frames (" << frames.size() << "):\n";
-        for (size_t i = 0; i < frames.size(); ++i) {
-            const frame_info &f = frames[i];
-            uint64_t cfa = f.rbp + 16;
-
-            std::cout << "frame " << i << ": " << frame_name(f) << "  pc=0x" << std::hex << f.pc
-                      << "  rbp=0x" << f.rbp << "  cfa=0x" << cfa;
-
-            uint64_t size = 0;
-            bool have_size = false;
-            if (i == 0) {
-                if (cfa >= rsp) {
-                    size = cfa - rsp;
-                    have_size = true;
-                }
-            } else if (f.rbp >= frames[i - 1].rbp) {
-                size = f.rbp - frames[i - 1].rbp;
-                have_size = true;
-            }
-            if (have_size)
-                std::cout << "  size=0x" << size;
+        const auto &snapshot = dbg.stack_frames();
+        std::cout << "frames (" << snapshot.frames.size() << "):\n";
+        for (size_t i = 0; i < snapshot.frames.size(); ++i) {
+            const auto &f = snapshot.frames[i];
+            // frames is a detailed view: load this frame's DWARF before naming
+            // it so separate-debug shared libraries get the same names as locals.
+            const bool have_debug = dbg.dwarf_ok_at(f.lookup_pc);
+            auto inlines = have_debug ? dbg.inline_frames_at(f.lookup_pc)
+                                      : std::vector<inline_function>{};
+            auto name = dbg.symbolize(f.lookup_pc);
+            if (name.empty()) name = "<unknown>";
+            std::cout << "frame " << std::dec << i << ": " << name << "  pc=0x" << std::hex << f.pc;
+            if (f.known[6]) std::cout << "  rbp=0x" << f.rbp;
+            else std::cout << "  rbp=<unavailable>";
+            if (f.cfa_known) std::cout << "  cfa=0x" << f.cfa;
+            else std::cout << "  cfa=<unavailable>";
+            if (f.cfa_known && f.known[7] && f.cfa >= f.sp)
+                std::cout << "  size=0x" << (f.cfa - f.sp);
+            if (f.fallback) std::cout << "  [frame-pointer fallback]";
             std::cout << std::dec << "\n";
-
-            std::cout << "         ret=0x" << std::hex << f.ret << std::dec;
-            if (i + 1 >= frames.size() || !frames[i + 1].symbolized)
+            std::cout << "         ret=0x" << std::hex << f.return_address << std::dec;
+            if (i + 1 == snapshot.frames.size() && snapshot.error.empty())
                 std::cout << "  (stack bottom)";
             std::cout << "\n";
-
-            if (f.symbolized) {
-
-                uint64_t frame_base = cfa;
-                auto vars = collect_local_variables(dbg, f.pc, frame_base);
-                if (!vars.empty()) {
-                    std::cout << "         locals:";
-                    for (const auto &v : vars)
-                        std::cout << " " << v.name << " @ 0x" << std::hex << v.address << std::dec
-                                  << offset_suffix(v.cfa_offset);
-                    std::cout << "\n";
+            for (const auto &inlined : inlines)
+                std::cout << "         [inline] " << inlined.name << "\n";
+            if (f.cfa_known && have_debug) {
+                try {
+                    const auto vars = collect_local_variables(dbg, f.lookup_pc, f.cfa);
+                    if (!vars.empty()) {
+                        std::cout << "         locals:";
+                        for (const auto &v : vars)
+                            std::cout << " " << v.name << " @ 0x" << std::hex << v.address << std::dec
+                                      << offset_suffix(v.cfa_offset);
+                        std::cout << "\n";
+                    }
+                } catch (const std::exception &error) {
+                    std::cout << "         (locals unavailable: " << error.what() << ")\n";
                 }
             }
         }
+        if (!snapshot.error.empty()) std::cout << "  (unwind stopped: " << snapshot.error << ")\n";
+        if (snapshot.truncated) std::cout << "  (frames truncated)\n";
     }
 } // namespace minidbg
