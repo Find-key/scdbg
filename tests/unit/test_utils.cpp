@@ -81,66 +81,66 @@ int main() {
 
     // CLI
     {
-        auto opts = parse({"mydbg", "prog"});
+        auto opts = parse({"scdbg", "prog"});
         check(opts.ok && opts.program == "prog" && opts.program_args.empty(),
               "cli: program only");
 
-        opts = parse({"mydbg", "prog", "a", "b"});
+        opts = parse({"scdbg", "prog", "a", "b"});
         check(opts.ok && opts.program == "prog" && opts.program_args.size() == 2 &&
                   opts.program_args[0] == "a" && opts.program_args[1] == "b",
               "cli: program args");
 
-        opts = parse({"mydbg", "--args", "prog", "a"});
+        opts = parse({"scdbg", "--args", "prog", "a"});
         check(opts.ok && opts.program == "prog" && opts.program_args.size() == 1 &&
                   opts.program_args[0] == "a",
               "cli: --args");
 
-        opts = parse({"mydbg", "--", "prog", "a"});
+        opts = parse({"scdbg", "--", "prog", "a"});
         check(opts.ok && opts.program == "prog" && opts.program_args.size() == 1,
               "cli: -- separator");
 
-        opts = parse({"mydbg", "-ex", "c", "--batch", "prog"});
+        opts = parse({"scdbg", "-ex", "c", "--batch", "prog"});
         check(opts.ok && opts.batch && opts.commands.size() == 1 && opts.commands[0] == "c" &&
                   opts.program == "prog",
               "cli: -ex + --batch");
 
-        opts = parse({"mydbg", "--command=bt", "prog"});
+        opts = parse({"scdbg", "--command=bt", "prog"});
         check(opts.ok && opts.commands.size() == 1 && opts.commands[0] == "bt",
               "cli: --command=");
 
-        opts = parse({"mydbg", "prog", "-ex", "c"});
+        opts = parse({"scdbg", "prog", "-ex", "c"});
         check(opts.ok && opts.commands.empty() && opts.program_args.size() == 2 &&
                   opts.program_args[0] == "-ex",
               "cli: options after program go to target");
 
-        opts = parse({"mydbg", "--attach", "1234"});
+        opts = parse({"scdbg", "--attach", "1234"});
         check(opts.ok && opts.attach_pid == 1234 && opts.program.empty(), "cli: --attach");
 
-        opts = parse({"mydbg", "-p", "1234"});
+        opts = parse({"scdbg", "-p", "1234"});
         check(opts.ok && opts.attach_pid == 1234, "cli: -p");
 
-        opts = parse({"mydbg", "--attach=1234"});
+        opts = parse({"scdbg", "--attach=1234"});
         check(opts.ok && opts.attach_pid == 1234, "cli: --attach=");
 
-        opts = parse({"mydbg", "--attach", "0"});
+        opts = parse({"scdbg", "--attach", "0"});
         check(!opts.ok, "cli: --attach rejects pid 0");
 
-        opts = parse({"mydbg", "--attach", "abc"});
+        opts = parse({"scdbg", "--attach", "abc"});
         check(!opts.ok, "cli: --attach rejects junk pid");
 
-        opts = parse({"mydbg", "--attach", "1234", "prog"});
+        opts = parse({"scdbg", "--attach", "1234", "prog"});
         check(!opts.ok, "cli: --attach and program are exclusive");
 
-        opts = parse({"mydbg", "--help"});
+        opts = parse({"scdbg", "--help"});
         check(opts.ok && opts.help, "cli: help");
 
-        opts = parse({"mydbg"});
+        opts = parse({"scdbg"});
         check(!opts.ok, "cli: missing program is an error");
 
-        opts = parse({"mydbg", "--nope", "prog"});
+        opts = parse({"scdbg", "--nope", "prog"});
         check(!opts.ok, "cli: unknown option is an error");
 
-        opts = parse({"mydbg", "--args"});
+        opts = parse({"scdbg", "--args"});
         check(!opts.ok, "cli: --args without program is an error");
 
         check(!usage_text().empty(), "usage text");

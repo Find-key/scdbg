@@ -14,13 +14,14 @@ include(CTest)
 
 option(MINIDBG_SANITIZE "Build with AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 
-add_executable(mydbg
+add_executable(scdbg
     src/main.cpp
     src/breakpoint.cpp
     src/cli.cpp
     src/debugger.cpp
     src/debug_info.cpp
     src/unwinder.cpp
+    src/expr.cpp
     src/disasm.cpp
     src/maps.cpp
     src/module.cpp
@@ -35,17 +36,17 @@ add_executable(mydbg
     src/stack.cpp
 )
 
-target_include_directories(mydbg PRIVATE
+target_include_directories(scdbg PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
 
 # libelfin 的头文件会触发一些 -Wextra 警告，因此这里只对自己的代码开启
 # 警告，但暂不启用 -Werror。
-target_compile_options(mydbg PRIVATE -Wall -Wextra)
+target_compile_options(scdbg PRIVATE -Wall -Wextra)
 
 if(MINIDBG_SANITIZE)
-    target_compile_options(mydbg PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
-    target_link_options(mydbg PRIVATE -fsanitize=address,undefined)
+    target_compile_options(scdbg PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(scdbg PRIVATE -fsanitize=address,undefined)
 endif()
 
 add_executable(hello
@@ -63,20 +64,20 @@ target_compile_options(stacktest PRIVATE -g -O0)
 add_library(linenoise STATIC ext/linenoise/linenoise.c)
 target_include_directories(linenoise PUBLIC ext/linenoise)
 target_compile_options(linenoise PRIVATE -w)
-target_link_libraries(mydbg PRIVATE linenoise)
+target_link_libraries(scdbg PRIVATE linenoise)
 
 # Keep only libelfin's ELF reader; DWARF is handled by the system libdw backend.
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(LIBDW REQUIRED IMPORTED_TARGET libdw)
 add_custom_target(libelfin COMMAND make -C elf WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/ext/libelfin)
-target_include_directories(mydbg SYSTEM PRIVATE
+target_include_directories(scdbg SYSTEM PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/ext/libelfin
     ${CMAKE_CURRENT_SOURCE_DIR}/ext/libelfin/elf
 )
-target_link_libraries(mydbg PRIVATE
+target_link_libraries(scdbg PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/ext/libelfin/elf/libelf++.so
     PkgConfig::LIBDW)
-add_dependencies(mydbg libelfin)
+add_dependencies(scdbg libelfin)
 
 option(MINIDBG_WITH_CAPSTONE "Build with Capstone disassembly" ON)
 set(MINIDBG_CAPSTONE_ENABLED OFF)
@@ -88,9 +89,9 @@ if(MINIDBG_WITH_CAPSTONE)
 
     if(CAPSTONE_INCLUDE_DIR AND CAPSTONE_LIBRARY)
         message(STATUS "Using system Capstone: ${CAPSTONE_LIBRARY}")
-        target_include_directories(mydbg SYSTEM PRIVATE ${CAPSTONE_INCLUDE_DIR})
-        target_link_libraries(mydbg PRIVATE ${CAPSTONE_LIBRARY})
-        target_compile_definitions(mydbg PRIVATE MINIDBG_HAVE_CAPSTONE=1)
+        target_include_directories(scdbg SYSTEM PRIVATE ${CAPSTONE_INCLUDE_DIR})
+        target_link_libraries(scdbg PRIVATE ${CAPSTONE_LIBRARY})
+        target_compile_definitions(scdbg PRIVATE MINIDBG_HAVE_CAPSTONE=1)
         set(MINIDBG_CAPSTONE_ENABLED ON)
     elseif(MINIDBG_FETCH_CAPSTONE)
         message(STATUS "Capstone not found; fetching pinned capstone 5.0.3")
@@ -102,8 +103,8 @@ if(MINIDBG_WITH_CAPSTONE)
             GIT_TAG 5.0.3
         )
         FetchContent_MakeAvailable(capstone)
-        target_link_libraries(mydbg PRIVATE capstone)
-        target_compile_definitions(mydbg PRIVATE MINIDBG_HAVE_CAPSTONE=1)
+        target_link_libraries(scdbg PRIVATE capstone)
+        target_compile_definitions(scdbg PRIVATE MINIDBG_HAVE_CAPSTONE=1)
         set(MINIDBG_CAPSTONE_ENABLED ON)
     else()
         message(WARNING "Capstone not found; building with raw-byte disassembly fallback")
@@ -151,14 +152,14 @@ if(BUILD_TESTING)
         endif()
         add_test(NAME integration
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/run_tests.py
-                    --mydbg $<TARGET_FILE:mydbg>
+                    --scdbg $<TARGET_FILE:scdbg>
                     --cxx ${CMAKE_CXX_COMPILER}
                     ${INTEGRATION_DISASM_ARG})
         set_tests_properties(integration PROPERTIES TIMEOUT 600 ENVIRONMENT "DEBUGINFOD_URLS=")
 
         add_test(NAME ctrl_c
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/ctrl_c.py
-                    --mydbg $<TARGET_FILE:mydbg>
+                    --scdbg $<TARGET_FILE:scdbg>
                     --cxx ${CMAKE_CXX_COMPILER})
         set_tests_properties(ctrl_c PROPERTIES TIMEOUT 60 ENVIRONMENT "DEBUGINFOD_URLS=")
     else()

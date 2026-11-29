@@ -35,9 +35,31 @@ namespace minidbg {
         unsigned regnum = 0;
     };
 
+    struct type_info;
+
+    struct type_member {
+        std::string name;
+        std::uint64_t offset = 0;
+        std::shared_ptr<type_info> type;
+    };
+
+    // Purely data-facing type graph. It deliberately contains no libdw types.
+    struct type_info {
+        enum class kind { base, pointer, array, struct_type, union_type, enum_type, alias, unknown };
+        kind type = kind::unknown;
+        std::string name;
+        std::size_t size = 0;
+        bool is_signed = false;
+        std::shared_ptr<type_info> target; // pointer/array/alias target
+        std::uint64_t count = 0;           // array element count
+        std::vector<type_member> members;
+    };
+
     struct debug_variable {
         enum class location { memory, reg, immediate, unavailable };
         std::string name;
+        std::shared_ptr<type_info> type;
+        std::string type_name;
         std::size_t size = 8;
         location kind = location::unavailable;
         uint64_t address = 0;
@@ -60,6 +82,7 @@ namespace minidbg {
         function_info find_function(uint64_t link_pc) const;
         std::vector<function_info> functions(const std::string &name) const;
         std::vector<uint64_t> source_addresses(const std::string &file, unsigned line) const;
+        std::shared_ptr<type_info> type_by_name(const std::string &name) const;
         // Logical inline scopes, innermost first; the physical function is excluded.
         std::vector<inline_function> inline_chain(uint64_t link_pc) const;
         frame_base_info frame_base(uint64_t link_pc) const;

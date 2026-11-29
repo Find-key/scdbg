@@ -2,11 +2,11 @@
 """Interactive Ctrl-C smoke test.
 
 This needs a real terminal, so it is kept separate from the output-golden
-harness. It compiles a spinning fixture, runs minidbg under a pty, continues
+harness. It compiles a spinning fixture, runs scdbg under a pty, continues
 into the infinite loop, sends Ctrl-C, and verifies that the debugger returns
 to the prompt instead of dying.
 
-    python3 tests/integration/ctrl_c.py --mydbg ./build/mydbg
+    python3 tests/integration/ctrl_c.py --scdbg ./build/scdbg
 """
 
 import argparse
@@ -81,13 +81,13 @@ class PtySession:
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--mydbg", required=True)
+    parser.add_argument("--scdbg", required=True)
     parser.add_argument("--cxx", default=os.environ.get("CXX", "g++"))
     args = parser.parse_args()
 
-    mydbg = os.path.abspath(args.mydbg)
-    if not os.path.isfile(mydbg):
-        print("error: mydbg not found: %s" % mydbg)
+    scdbg = os.path.abspath(args.scdbg)
+    if not os.path.isfile(scdbg):
+        print("error: scdbg not found: %s" % scdbg)
         return 1
 
     workdir = tempfile.mkdtemp(prefix="minidbg-pty-")
@@ -105,16 +105,16 @@ def main():
             print("compile failed:\n" + compile_result.stderr)
             return 1
 
-        session = PtySession([mydbg, "--args", target])
+        session = PtySession([scdbg, "--args", target])
         try:
             checks = [
-                ("initial prompt", lambda: session.read_until(b"minidbg> ")),
+                ("initial prompt", lambda: session.read_until(b"scdbg> ")),
                 ("break command", lambda: (session.send(b"break main\r"),
                                            session.read_until(b"Set breakpoint"),
-                                           session.read_until(b"minidbg> "))[1:]),
+                                           session.read_until(b"scdbg> "))[1:]),
                 ("hit breakpoint", lambda: (session.send(b"c\r"),
                                             session.read_until(b"Hit breakpoint"),
-                                            session.read_until(b"minidbg> "))[1:]),
+                                            session.read_until(b"scdbg> "))[1:]),
             ]
             for name, check in checks:
                 result = check()
@@ -126,7 +126,7 @@ def main():
             session.send(b"c\r")  # run into the infinite loop
             time.sleep(0.5)
             session.send(b"\x03")  # Ctrl-C
-            if not session.read_until(b"Program stopped", timeout=6.0) or not session.read_until(b"minidbg> "):
+            if not session.read_until(b"Program stopped", timeout=6.0) or not session.read_until(b"scdbg> "):
                 print("FAIL: Ctrl-C did not return to the prompt")
                 print(session.buffer.decode("utf-8", "replace")[-1000:])
                 return 1

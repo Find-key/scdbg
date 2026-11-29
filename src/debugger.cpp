@@ -18,6 +18,7 @@
 #include <unistd.h>
 
 #include "maps.hpp"
+#include "expr.hpp"
 #include "pwn.hpp"
 #include "registers.hpp"
 #include "stack.hpp"
@@ -107,6 +108,9 @@ namespace minidbg {
                 << "  symbol <name>                        Look up an ELF symbol\n"
                 << "  backtrace (bt)                       Walk the rbp chain\n"
                 << "  variables (v, vars)                  Show local variables\n"
+                << "  p/<fmt> <expr>                       Print value (fmt x/d/u/c/s), e.g. p *ptr, p arr[1]\n"
+                << "  ptype <expr|type>                    Show a value/type declaration\n"
+                << "  set <lvalue> = <expr>                Assign to a variable, member, array element or register\n"
                 << "  frames                               Detailed frame view\n"
                 << "  stack (sta)                          pwndbg-style stack dump\n"
                 << "  tele <addr> [count]                  Telescope memory view\n"
@@ -191,7 +195,7 @@ namespace minidbg {
         std::cout << "Type 'help' for commands, Ctrl-D to quit.\n";
         while (!m_quit) {
             errno = 0;
-            char *line = linenoise("minidbg> ");
+            char *line = linenoise("scdbg> ");
             if (line == nullptr) {
                 if (errno == EAGAIN) { // Ctrl-C: 取消当前行，而不是退出
                     continue;
@@ -497,6 +501,47 @@ namespace minidbg {
                 write_memory(addr, value);
             } else {
                 std::cerr << "error: unknown memory subcommand: " << args[1] << "\n";
+                return false;
+            }
+        } else if (command == "p" || command.rfind("p/", 0) == 0 ||
+                   command == "print") {
+            if (args.size() < 2) {
+                std::cerr << "usage: p/<fmt> <expression> (fmt: x, d, u, c, s)\n";
+                return false;
+            }
+            char format = 0;
+            if (command.size() >= 3 && command[1] == '/')
+                format = command[2];
+            std::string expression;
+            for (std::size_t i = 1; i < args.size(); ++i) {
+                if (i > 1)
+                    expression += ' ';
+                expression += args[i];
+            }
+            print_expression(*this, expression, format);
+        } else if (command == "ptype") {
+            if (args.size() < 2) {
+                std::cerr << "usage: ptype <expression|type>\n";
+                return false;
+            }
+            std::string expression;
+            for (std::size_t i = 1; i < args.size(); ++i) {
+                if (i > 1)
+                    expression += ' ';
+                expression += args[i];
+            }
+            print_type_expression(*this, expression);
+        } else if (command == "set") {
+            std::string rest = trim(line);
+            const auto space = rest.find_first_of(" \t");
+            rest = space == std::string::npos ? "" : trim(rest.substr(space + 1));
+            if (rest.empty()) {
+                std::cerr << "usage: set <lvalue> = <expression>\n";
+                return false;
+            }
+            std::string error;
+            if (!assign_expression(*this, rest, error)) {
+                std::cerr << "error: " << error << "\n";
                 return false;
             }
         } else if (is_prefix(command, "variables")) {
@@ -1523,6 +1568,36 @@ namespace minidbg {
         }
 
         return "";
+    }
+
+    std::shared_ptr<type_info> debugger::lookup_type(const std::string &name) {
+        const std::uint64_t pc = get_pc();
+        auto *mod = m_modules.find(pc);
+        if (mod && mod->debug && mod->debug->available()) {
+            if (auto type = mod->debug->type_by_name(name))
+                return type;
+        }
+
+        auto builtin = std::make_shared<type_info>();
+        builtin->type = type_info::kind::base;
+        builtin->name = name;
+        builtin->is_signed = true;
+        if (name == "void") builtin->size = 0;
+        else if (name == "char" || name == "signed char" || name == "unsigned char" ||
+                 name == "bool" || name == "_Bool") builtin->size = 1;
+        else if (name == "short" || name == "short int" || name == "unsigned short" ||
+                 name == "short unsigned int") builtin->size = 2;
+        else if (name == "int" || name == "signed" || name == "signed int" ||
+                 name == "unsigned" || name == "unsigned int" || name == "float") builtin->size = 4;
+        else if (name == "long" || name == "long int" || name == "unsigned long" ||
+                 name == "long unsigned int" || name == "long long" ||
+                 name == "unsigned long long" || name == "double" ||
+                 name == "long double" || name == "size_t") builtin->size = 8;
+        else
+            return nullptr;
+        if (name.rfind("unsigned", 0) == 0 || name == "size_t" || name == "bool")
+            builtin->is_signed = false;
+        return builtin;
     }
 
     void debugger::refresh_modules() {

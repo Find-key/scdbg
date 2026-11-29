@@ -4,7 +4,7 @@
 The harness compiles its own fixtures into a temporary directory, so it works
 with both the CMake build and a manually built binary:
 
-    python3 tests/integration/run_tests.py --mydbg ./build/minidbg
+    python3 tests/integration/run_tests.py --scdbg ./build/scdbg
 
 Every test drives the debugger in --batch mode and asserts on the combined
 output. Addresses from PIE targets are intentionally never asserted exactly.
@@ -21,6 +21,7 @@ import textwrap
 import time
 
 SOURCES = {
+    "types": 'struct node { int val; struct node *next; };\nstruct pair { int a; char b; };\nint global = 123;\n\nint main() {\n    struct node n2 = {2, nullptr};\n    struct node n1 = {1, &n2};\n    int arr[4] = {10, 20, 30, 40};\n    int x = 42;\n    struct pair p = {7, \'x\'};\n    char msg[16] = "hello";\n    asm volatile("" ::: "memory");\n    return x + arr[1] + n1.next->val + p.a + (int)msg[0] + global;\n}\n',
     "cfi_trap": 'extern "C" __attribute__((noinline)) int cfi_trap_deeper(int x) {\n    asm volatile("int3");\n    return x + 1;\n}\nextern "C" __attribute__((noinline)) int cfi_trap_outer(int x) {\n    int result = cfi_trap_deeper(x);\n    return result + 1;\n}\nint main() { return cfi_trap_outer(3); }\n',
     "cfi_recursive": 'extern "C" __attribute__((noinline)) int cfi_recurse(int n) {\n    int result = n;\n    if (n) result += cfi_recurse(n - 1);\n    asm volatile("" : "+r"(result));\n    return result;\n}\nint main() { return cfi_recurse(3); }\n',
     "cfi_signal": '#include <csignal>\nextern "C" __attribute__((noinline)) void cfi_signal_stop() { asm volatile("" ::: "memory"); }\nextern "C" __attribute__((noinline)) void cfi_signal_handler(int) { cfi_signal_stop(); }\nint main() { std::signal(SIGUSR1, cfi_signal_handler); std::raise(SIGUSR1); return 0; }\n',
@@ -183,8 +184,8 @@ DWARF4 = ["-g", "-O0", "-gdwarf-4", "-fno-omit-frame-pointer"]
 
 
 class Harness:
-    def __init__(self, mydbg, cxx, workdir, require_disasm=False):
-        self.mydbg = mydbg
+    def __init__(self, scdbg, cxx, workdir, require_disasm=False):
+        self.scdbg = scdbg
         self.cxx = cxx
         self.workdir = workdir
         self.require_disasm = require_disasm
@@ -210,7 +211,7 @@ class Harness:
         return executable
 
     def run(self, program, commands=None, program_args=None, stdin=None, timeout=30):
-        argv = [self.mydbg, "--batch"]
+        argv = [self.scdbg, "--batch"]
         for command in commands or []:
             argv += ["-ex", command]
         argv += ["--args", program] + list(program_args or [])
@@ -236,7 +237,7 @@ class Harness:
         return result.returncode, result.stdout
 
     def run_attach(self, pid, commands=None, stdin=None, timeout=30):
-        argv = [self.mydbg, "--batch"]
+        argv = [self.scdbg, "--batch"]
         for command in commands or []:
             argv += ["-ex", command]
         argv += ["--attach", str(pid)]
@@ -265,7 +266,7 @@ class Harness:
         env = os.environ.copy()
         env.setdefault("ASAN_OPTIONS", "detect_leaks=0")
         result = subprocess.run(
-            [self.mydbg] + arguments,
+            [self.scdbg] + arguments,
             text=True,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -282,7 +283,7 @@ def require(condition, message, output):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--mydbg", required=True, help="path to the minidbg binary")
+    parser.add_argument("--scdbg", required=True, help="path to the scdbg binary")
     parser.add_argument("--cxx", default=os.environ.get("CXX", "g++"))
     parser.add_argument("--filter", default="", help="only run tests whose name contains this")
     parser.add_argument(
@@ -293,13 +294,13 @@ def main():
     parser.add_argument("--keep", action="store_true", help="keep the temporary fixture directory")
     args = parser.parse_args()
 
-    mydbg = os.path.abspath(args.mydbg)
-    if not os.path.isfile(mydbg):
-        print("error: mydbg binary not found: %s" % mydbg)
+    scdbg = os.path.abspath(args.scdbg)
+    if not os.path.isfile(scdbg):
+        print("error: scdbg binary not found: %s" % scdbg)
         return 1
 
     workdir = tempfile.mkdtemp(prefix="minidbg-tests-")
-    harness = Harness(mydbg, args.cxx, workdir, require_disasm=args.require_disasm)
+    harness = Harness(scdbg, args.cxx, workdir, require_disasm=args.require_disasm)
 
     try:
         cfi_programs = []
@@ -334,6 +335,7 @@ def main():
         subprocess.run(["objcopy", "--remove-section=.eh_frame", "--remove-section=.eh_frame_hdr",
                         harness.programs["cfi_nocfi"]], check=True)
         harness.build("cfi_inline", "cfi_inline", ["-g", "-O2", "-fomit-frame-pointer", "-fno-optimize-sibling-calls"])
+        harness.build("types", "types", ["-g", "-O0", "-fno-omit-frame-pointer"])
         harness.build("hello_dwarf4", "hello", DWARF4)
         harness.build("bp_loop", "bp_loop", DWARF4)
         harness.build("bp_store", "bp_store", DWARF4 + ["-no-pie", "-fno-pie"])
@@ -418,7 +420,7 @@ def main():
     def test_version():
         code, output = harness.run_raw(["--version"])
         require(code == 0, "expected exit code 0", output)
-        require("minidbg" in output, "missing version string", output)
+        require("scdbg" in output, "missing version string", output)
 
     def test_no_program():
         code, output = harness.run_raw([])
@@ -1139,6 +1141,37 @@ def main():
         require(code == 0 and cfi_names(output)[:3] == ["cfi_recurse", "cfi_recurse", "cfi_recurse"]
                 and "hits=3" in output, "finish ignored or recounted deeper user breakpoint", output)
 
+    def test_expr_structs():
+        source = harness.sources["types"]
+        line = next(i for i, text in enumerate(SOURCES["types"].splitlines(), 1)
+                    if "return x +" in text)
+        code, output = harness.run(harness.programs["types"], [
+            "break %s:%d" % (source, line), "c",
+            "p x", "p/x x", "p arr", "p arr[1]", "p *arr", "p arr+1", "p *(arr+1)",
+            "p n1", "p n1.val",
+            "p n1.next->val", "p *n1.next", "p &x", "p/s msg", "p global",
+            "ptype n1", "ptype struct node",
+            "set x = 99", "p x", "set arr[1] = 77", "p arr[1]", "p arr",
+            "set n1.next->val = 9", "p n1.next->val", "p *n1.next",
+            "set global = 5", "p global", "p $rsp"])
+        require(code == 0, "expression session failed", output)
+        require(re.search(r"(?m)^42$", output), "p x failed", output)
+        require("0x2a" in output, "p/x failed", output)
+        require("{10, 20, 30, 40}" in output, "array printing failed", output)
+        require(re.search(r"(?m)^20$", output), "array index failed", output)
+        require(re.search(r"(?m)^10$", output), "array decay failed", output)
+        require(re.search(r"\{val = 1, next = 0x[0-9a-f]+\}", output) is not None,
+                "struct printing failed", output)
+        require("2" in output and "hello" in output and "123" in output,
+                "pointer/string/global expression failed", output)
+        require("struct node {" in output and "int val;" in output and
+                "struct node * next;" in output, "ptype failed", output)
+        require(re.search(r"(?m)^99$", output) and "{10, 77, 30, 40}" in output,
+                "set scalar/array failed", output)
+        require("{val = 9, next = 0x" in output, "set member failed", output)
+        require(re.search(r"(?m)^5$", output), "set global failed", output)
+        require(re.search(r"(?m)^0x[0-9a-f]+$", output), "p register failed", output)
+
     tests = [("cfi_gdb_case_%02d" % case, lambda case=case: test_cfi_case(case)) for case in range(20)] + [
         ("cfi_finish_optimized", test_cfi_finish),
         ("cfi_next_optimized", test_cfi_next),
@@ -1154,6 +1187,7 @@ def main():
         ("cfi_next_inferior_trap", test_cfi_next_inferior_trap),
         ("cfi_next_user_breakpoint", test_cfi_next_user_breakpoint),
         ("cfi_finish_user_breakpoint", test_cfi_finish_user_breakpoint),
+        ("expr_structs", test_expr_structs),
         ("dwarf5_session", test_dwarf5_session),
         ("dwarf_default_session", test_dwarf_default_session),
         ("dwarf5_nopie_session", test_dwarf5_nopie_session),

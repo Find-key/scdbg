@@ -94,6 +94,9 @@ namespace minidbg {
 
         std::vector<symbol> lookup_symbol(const std::string &name);
 
+        // Type lookup is scoped to the current PC's module first, then builtins.
+        std::shared_ptr<type_info> lookup_type(const std::string &name);
+
         // 把运行时地址符号化成 "name+offset"；DWARF 优先，ELF 符号兜底。
         std::string symbolize(std::uint64_t runtime_addr);
 

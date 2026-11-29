@@ -1,6 +1,6 @@
 # minidbg
 
-**一个用 C++ 编写的 x86-64 Linux 调试器。**
+**一个用 C++ 编写的 x86-64 Linux 调试器。可执行文件名：`scdbg`。**
 
 minidbg 是一个面向 Linux x86-64 的轻量级命令行调试器，基于 Linux `ptrace` 控制目标进程，支持寄存器 / 内存读写、软件断点、源码级与指令级单步、以及进程内存映射查看等基本调试能力。项目参考 [Writing a Linux Debugger](https://blog.tartanllama.xyz/)
 
@@ -31,6 +31,7 @@ minidbg 是一个面向 Linux x86-64 的轻量级命令行调试器，基于 Lin
 - 附加到运行中的进程（`--attach PID` / `-p PID`），支持 `detach`；`target` 抽象已经把 ptrace 收敛到单一实现
 - 信号投递（`signal <n>`）：停在断点或信号后，把指定信号交给被调试进程继续执行
 - **CFI 栈展开**：基于 libdwfl 的 `.eh_frame` / `.debug_frame`，支持 `-O2` / `-fomit-frame-pointer`、信号帧与 inline 帧；无 CFI 时回退到有界、校验的 rbp 链，并标记 `[frame-pointer fallback]`
+- **类型/表达式**：`p` / `p/x` / `p/d` / `p/s`、`ptype`、`set`；支持 `$reg`、局部/全局变量、`*`、`&`、`.`、`->`、`[]`、基础类型 cast 和结构体/数组/指针打印
 - pwn 常用视图：
   - `x/<count><size><format> <addr>`：内存查看，支持 `$reg+offset`、`b/h/w/g` 大小、`x/d/u/o/t/c/s/i` 格式
   - `search <value|"string">`（`find`）：在可读映射中搜索数值或字符串
@@ -68,7 +69,7 @@ cmake --build build
 
 ```
 build/
-├── mydbg                 # 调试器本体
+├── scdbg                 # 调试器本体
 ├── hello                 # 示例目标程序（已带 -g -O0 调试信息，使用编译器默认 DWARF 版本）
 ├── stacktest             # 变量 / 回溯测试目标
 ├── minidbg_unit_tests    # 单元测试（CLI / 字符串 / LEB128）
@@ -86,13 +87,13 @@ ctest --test-dir build --output-on-failure
 测试包含：
 
 - `unit`：命令行解析 / 字符串工具 / LEB128 的单元测试；
-- `integration`：109 个用例，编译一组测试目标（PIE / 非 PIE / DWARF4 / DWARF5 / CFI / 无调试信息 / 崩溃 / 参数传递 / attach / 信号 / 反汇编 / GOT / checksec），用 `--batch` 驱动调试器并断言输出。
+- `integration`：110 个用例，编译一组测试目标（PIE / 非 PIE / DWARF4 / DWARF5 / CFI / 无调试信息 / 崩溃 / 参数传递 / attach / 信号 / 反汇编 / GOT / checksec），用 `--batch` 驱动调试器并断言输出。
 
 也可以单独运行集成测试和 Ctrl-C pty 测试：
 
 ```bash
-python3 tests/integration/run_tests.py --mydbg ./build/mydbg
-python3 tests/integration/ctrl_c.py --mydbg ./build/mydbg
+python3 tests/integration/run_tests.py --scdbg ./build/scdbg
+python3 tests/integration/ctrl_c.py --scdbg ./build/scdbg
 ```
 
 更完整的测试矩阵、手工冒烟流程和排错说明见 [docs/TESTING.md](docs/TESTING.md)。
@@ -108,15 +109,15 @@ ctest --test-dir build --output-on-failure
 ## 运行
 
 ```bash
-./build/mydbg ./build/hello
+./build/scdbg ./build/hello
 # 或把参数传给被调试程序
-./build/mydbg --args ./build/hello arg1 arg2
+./build/scdbg --args ./build/hello arg1 arg2
 ```
 
 启动后进入交互式 shell：
 
 ```
-minidbg>
+scdbg>
 ```
 
 ### 批处理模式
@@ -124,7 +125,7 @@ minidbg>
 `--batch` 适合脚本、CI 和快速排错。`-ex` 可以重复，命令按顺序执行：
 
 ```bash
-./build/mydbg --batch \
+./build/scdbg --batch \
     -ex 'break main' -ex c -ex 'bt' -ex 'variables' \
     --args ./build/hello
 ```
@@ -132,7 +133,7 @@ minidbg>
 也可以从 stdin 读命令：
 
 ```bash
-printf 'break main\nc\nbt\n' | ./build/mydbg --batch ./build/hello
+printf 'break main\nc\nbt\n' | ./build/scdbg --batch ./build/hello
 ```
 
 `--batch` 退出码：全部命令成功为 `0`，任一命令失败为 `1`，命令行用法错误为 `2`。
@@ -141,19 +142,19 @@ printf 'break main\nc\nbt\n' | ./build/mydbg --batch ./build/hello
 
 ```bash
 # 看内存、GOT/PLT、保护
-./build/mydbg --batch \
+./build/scdbg --batch \
     -ex 'break main' -ex c \
     -ex 'x/16gx $rsp' -ex 'nearpc 8' -ex 'checksec' -ex got -ex plt \
     --args ./build/hello
 
 # 搜索字符串 / 数值
-./build/mydbg --batch \
+./build/scdbg --batch \
     -ex 'break main' -ex c \
     -ex 'search "/bin/sh"' -ex 'search 0x41414141' \
     --args ./build/hello
 
 # attach 一个运行中的进程并 detach
-./build/mydbg --batch -ex 'register read rip' -ex bt -ex detach --attach <pid>
+./build/scdbg --batch -ex 'register read rip' -ex bt -ex detach --attach <pid>
 ```
 
 > 受 Yama `ptrace_scope=1` 限制时，attach 只会允许父进程或显式调用
@@ -165,13 +166,13 @@ printf 'break main\nc\nbt\n' | ./build/mydbg --batch ./build/hello
 `break main` 会通过 DWARF 或 ELF 符号找到入口地址，因此 PIE + ASLR 下也能直接使用，不需要先 `setarch -R`。只有硬编码地址断点（`break 0x...`）才需要固定基址：
 
 ```bash
-./build/mydbg ./build/hello
+./build/scdbg ./build/hello
 ```
 
 ```
-minidbg> break main
+scdbg> break main
 Set breakpoint at address 0x555555555151
-minidbg> c
+scdbg> c
 Hit breakpoint at address 0x555555555151
   #include <cstdio>
 
@@ -179,12 +180,12 @@ Hit breakpoint at address 0x555555555151
 >     std::printf("Hello, World!\n");
       return 0;
   }
-minidbg> n
+scdbg> n
   int main() {
       std::printf("Hello, World!\n");
 >     return 0;
   }
-minidbg> c
+scdbg> c
 Hello, World!
 Process 1234 exited with code 0
 ```
@@ -230,6 +231,9 @@ Process 1234 exited with code 0
 | `symbol <name>`               | 跨模块查找 ELF 符号，显示类型、**运行时地址**与所属模块 | `symbol printf`                      |
 | `backtrace` (`bt`)            | 打印调用栈回溯（运行时地址 + `func+off`；DWARF 优先，ELF 符号兜底） | `bt`                                |
 | `variables` (`v`, `vars`)     | 打印当前函数作用域内局部变量的名字、地址与值（自解析 DWARF 位置） | `variables`                          |
+| `p/<fmt> <expr>`              | 打印表达式；`fmt` 为 `x`/`d`/`u`/`c`/`s` | `p *ptr`、`p/x $rsp` |
+| `ptype <expr\|type>`         | 打印表达式类型或类型声明 | `ptype n1`、`ptype struct node` |
+| `set <lvalue> = <expr>`       | 给变量/成员/数组元素/寄存器赋值 | `set x = 99`、`set $rax = 1` |
 | `stack` (`sta`)               | pwndbg 风格栈视图：从 rsp 起每 8 字节一行，指针望远镜解引用（—▸），代码指针标注 (func+off) 与指令字节 | `stack`                              |
 | `tele <addr> [count]`         | 望远镜式查看任意地址起的内存（默认 16 行），指针自动解引用 | `tele 0x7fffffffe000 8`               |
 | `frames`                      | 逐帧打印调用栈详情：函数、pc、rbp、CFA、返回地址、帧大小、inline 链与局部变量（CFI + fallback） | `frames`                             |
@@ -240,7 +244,7 @@ Process 1234 exited with code 0
 ### 断点管理示例
 
 ```bash
-./build/mydbg --batch -ex 'break printf' -ex 'info b' -ex c -ex bt --args ./build/hello
+./build/scdbg --batch -ex 'break printf' -ex 'info b' -ex c -ex bt --args ./build/hello
 ```
 
 ```text
@@ -290,7 +294,7 @@ watchpoint 地址必须非零且按 size 对齐，捕获访问后停止；禁用
 5. **无独立 `run` 命令**。被调试程序在 `main()` 中通过 `fork` + `execv` 直接拉起，进入 shell 即已开始调试。要传参数用 `--args <prog> <args...>`。
 6. **栈展开默认使用 CFI**（libdwfl `.eh_frame` / `.debug_frame`），支持 `-O2`、`-fomit-frame-pointer`、信号帧和 inline 帧；无 CFI 时回退到有界、校验的 rbp 链，并显示 `[frame-pointer fallback]`。JIT / 既无 CFI 又无可靠 rbp 的代码仍可能提前停止。
 7. **局部变量使用 CFI CFA / frame registers**，支持 `DW_OP_fbreg` / 寄存器 / `DW_OP_addr` 与部分位置列表；结构体、数组、指针解引用和 `<optimized out>` 还没有实现，inline 函数的局部变量仍按物理帧解析。
-8. **尚未实现**：多线程、类型/表达式系统、heap / ROP / Python 脚本。这些在重构路线里分阶段补齐。
+8. **类型/表达式是核心子集**：支持基础类型、指针、数组、结构体/联合、typedef/enum 和常见 cast；还不支持函数调用、位域/匿名成员、多维数组的完整布局、复杂 C++ 名称和条件断点表达式。`variables` 仍保留原有的标量地址视图，`p`/`ptype` 提供类型化视图。
 9. **`Ctrl-C`**：提示符处取消当前输入行；spawn 的目标运行时会收到 `SIGINT` 并停下，attach 的目标由调试器发 `SIGSTOP` 停下；调试器自身不会被杀。后续会用 `PTRACE_SEIZE + PTRACE_INTERRUPT` 做更精确的中断。
 10. **attach 权限**：受 Yama `ptrace_scope` 限制时，只有父进程或显式 `prctl(PR_SET_PTRACER, PR_SET_PTRACER_ANY)` 的目标允许 attach；`EPERM` 会明确报出。必要时 `sudo sysctl kernel.yama.ptrace_scope=0`。
 11. **`got` 只解析 `.rela.plt`**（`R_X86_64_JUMP_SLOT`），不包括 `.rela.dyn` 的 `GLOB_DAT` 和符号版本信息；`plt` 通过扫描 `ff 25` 指令定位入口，适用于常见的 x86-64 PLT/PLT.sec 布局。
@@ -312,7 +316,8 @@ minidbg/
 │   ├── main.cpp          # 入口：命令行解析、fork + execv / attach、batch / 交互分发
 │   ├── cli.cpp           # --batch / -ex / --args / --attach / --help 解析
 │   ├── target.cpp        # target 接口的 ptrace 实现（唯一允许调用 ptrace 的地方）
-│   ├── debug_info.cpp    # libdw/libdwfl PIMPL 后端：函数、行表、变量位置
+│   ├── debug_info.cpp    # libdw/libdwfl PIMPL 后端：函数、行表、类型图、变量位置
+│   ├── expr.cpp          # p/ptype/set：表达式解析、类型化读取与打印
 │   ├── debugger.cpp      # 核心逻辑：命令路由、断点、stop_event、源码视图、栈回溯、frame cache
 │   ├── unwinder.cpp      # libdwfl CFI 栈展开 + 有界 rbp fallback
 │   ├── breakpoint.cpp    # 软件断点 (INT3)，通过 target 读写内存
@@ -347,7 +352,7 @@ minidbg/
 ├── tests/
 │   ├── unit/test_utils.cpp        # 单元测试（CLI / 字符串 / LEB128）
 │   ├── unit/test_unwinder.cpp     # unwinder 边界与 fallback 单元测试
-│   └── integration/run_tests.py   # 编译测试目标 + 脚本化会话 + golden 断言（109 个用例）
+│   └── integration/run_tests.py   # 编译测试目标 + 脚本化会话 + golden 断言（110 个用例）
 ├── examples/
 │   ├── hello.cpp         # 示例目标程序
 │   └── stacktest.cpp     # 变量 / 回溯测试目标程序（带 -g -O0）
@@ -372,4 +377,10 @@ minidbg/
 
 测试矩阵包含 20 个与 gdb 对照的 CFI 用例（O0/O2、PIE/non-PIE、有无帧指针）、`finish` / `next` 递归、信号帧、inline、stripped `.eh_frame`、无 CFI fallback 和 frame cache 失效。
 
-若用户环境设置了 `DEBUGINFOD_URLS`，libdwfl 会按该设置查找远程调试文件，首次查询可能等待网络。仅使用本地文件时可用 `DEBUGINFOD_URLS= ./build/mydbg ...`；回归测试清空该变量以避免网络影响。大型系统调试文件的首次索引也会增加启动时间。C++ 复杂名称含空格时仍受现有命令分词器限制，可用 linkage name。
+### 类型与表达式（Phase 5 核心）
+
+`p` / `ptype` / `set` 使用 libdw 的纯数据类型图：基础类型、指针、数组、结构体/联合、typedef、const/volatile 和 enum。表达式支持 `$reg`、变量、`*`、`&`、`.`、`->`、`[]`、基础 cast 以及指针加减；结构体/数组会递归打印，`p/s` 读取 C 字符串。
+
+`set` 支持标量变量、结构体成员、数组元素、解引用左值和 `$reg`；赋值后会让 frame cache 失效。当前仍不支持函数调用、位域/匿名成员、多维数组完整布局和条件断点中的通用表达式。
+
+若用户环境设置了 `DEBUGINFOD_URLS`，libdwfl 会按该设置查找远程调试文件，首次查询可能等待网络。仅使用本地文件时可用 `DEBUGINFOD_URLS= ./build/scdbg ...`；回归测试清空该变量以避免网络影响。大型系统调试文件的首次索引也会增加启动时间。C++ 复杂名称含空格时仍受现有命令分词器限制，可用 linkage name。

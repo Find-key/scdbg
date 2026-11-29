@@ -7,8 +7,11 @@
 #include <algorithm>
 #include <cstdlib>
 #include <limits>
+#include <memory>
 #include <set>
+#include <sstream>
 #include <stdexcept>
+#include <unordered_map>
 #include <utility>
 
 namespace minidbg {
@@ -18,6 +21,30 @@ namespace minidbg {
             auto *found = dwarf_attr_integrate(&die, code, &attr);
             const char *value = found ? dwarf_formstring(found) : nullptr;
             return value ? value : "";
+        }
+
+        bool is_type_tag(int tag) {
+            switch (tag) {
+            case DW_TAG_base_type:
+            case DW_TAG_pointer_type:
+            case DW_TAG_reference_type:
+            case DW_TAG_rvalue_reference_type:
+            case DW_TAG_array_type:
+            case DW_TAG_structure_type:
+            case DW_TAG_class_type:
+            case DW_TAG_union_type:
+            case DW_TAG_enumeration_type:
+            case DW_TAG_typedef:
+            case DW_TAG_const_type:
+            case DW_TAG_volatile_type:
+            case DW_TAG_restrict_type:
+            case DW_TAG_atomic_type:
+            case DW_TAG_subroutine_type:
+            case DW_TAG_unspecified_type:
+                return true;
+            default:
+                return false;
+            }
         }
 
         bool file_matches(const std::string &actual, const std::string &requested) {
@@ -174,6 +201,8 @@ namespace minidbg {
         std::vector<line_span> spans;
         std::vector<uint64_t> span_max_end;
         std::vector<function_record> all_functions;
+        std::vector<Dwarf_Die> type_dies;
+        std::unordered_map<Dwarf_Off, std::shared_ptr<type_info>> type_cache;
 
         explicit impl(std::string p) : path{std::move(p)} {}
 
@@ -231,6 +260,17 @@ namespace minidbg {
         }
 
         ~impl() {
+            // Self-referential pointer types (struct node { node *next; })
+            // would otherwise leave shared_ptr cycles behind.
+            for (auto &entry : type_cache) {
+                if (!entry.second)
+                    continue;
+                entry.second->target.reset();
+                for (auto &member : entry.second->members)
+                    member.type.reset();
+            }
+            type_cache.clear();
+            type_dies.clear();
             if (session)
                 dwfl_end(session);
         }
@@ -275,11 +315,227 @@ namespace minidbg {
             }
         }
 
+        std::shared_ptr<type_info> resolve_type(Dwarf_Die &die, unsigned depth = 0) {
+            if (depth > 32)
+                return nullptr;
+            const Dwarf_Off offset = dwarf_dieoffset(&die);
+            const auto cached = type_cache.find(offset);
+            if (cached != type_cache.end())
+                return cached->second;
+
+            auto info = std::make_shared<type_info>();
+            type_cache.emplace(offset, info); // insert before recursion to survive cycles
+            const int tag = dwarf_tag(&die);
+            const std::string name = attribute_string(die, DW_AT_name);
+            const int bytes = dwarf_bytesize(&die);
+            if (bytes > 0)
+                info->size = static_cast<std::size_t>(bytes);
+            if (info->size == 0) {
+                Dwarf_Word aggregate = 0;
+                if (dwarf_aggregate_size(&die, &aggregate) == 0 &&
+                    aggregate <= std::numeric_limits<std::size_t>::max())
+                    info->size = static_cast<std::size_t>(aggregate);
+            }
+
+            auto referenced_type = [&](Dwarf_Die &out) -> bool {
+                Dwarf_Attribute attr;
+                auto *ref = dwarf_attr_integrate(&die, DW_AT_type, &attr);
+                return ref && dwarf_formref_die(ref, &out);
+            };
+
+            switch (tag) {
+            case DW_TAG_base_type: {
+                info->type = type_info::kind::base;
+                info->name = name.empty() ? "?" : name;
+                Dwarf_Attribute attr;
+                Dwarf_Word encoding = 0;
+                auto *enc = dwarf_attr_integrate(&die, DW_AT_encoding, &attr);
+                if (enc && dwarf_formudata(enc, &encoding) == 0)
+                    info->is_signed = encoding == DW_ATE_signed || encoding == DW_ATE_signed_char;
+                break;
+            }
+            case DW_TAG_pointer_type:
+            case DW_TAG_reference_type:
+            case DW_TAG_rvalue_reference_type: {
+                info->type = type_info::kind::pointer;
+                info->size = 8;
+                Dwarf_Die target;
+                if (referenced_type(target))
+                    info->target = resolve_type(target, depth + 1);
+                if (!info->target) {
+                    info->target = std::make_shared<type_info>();
+                    info->target->type = type_info::kind::base;
+                    info->target->name = "void";
+                }
+                info->name = info->target->name +
+                             (tag == DW_TAG_pointer_type ? " *" :
+                              tag == DW_TAG_reference_type ? " &" : " &&");
+                break;
+            }
+            case DW_TAG_array_type: {
+                info->type = type_info::kind::array;
+                Dwarf_Die target;
+                if (referenced_type(target))
+                    info->target = resolve_type(target, depth + 1);
+                std::uint64_t count = 0;
+                Dwarf_Die child;
+                if (dwarf_child(&die, &child) == 0) {
+                    do {
+                        if (dwarf_tag(&child) == DW_TAG_subrange_type) {
+                            Dwarf_Attribute attr;
+                            Dwarf_Word value = 0;
+                            auto *count_attr =
+                                dwarf_attr_integrate(&child, DW_AT_count, &attr);
+                            if (count_attr && dwarf_formudata(count_attr, &value) == 0) {
+                                count = value;
+                            } else {
+                                auto *upper_attr =
+                                    dwarf_attr_integrate(&child, DW_AT_upper_bound, &attr);
+                                Dwarf_Word lower = 0;
+                                auto *lower_attr =
+                                    dwarf_attr_integrate(&child, DW_AT_lower_bound, &attr);
+                                if (lower_attr)
+                                    dwarf_formudata(lower_attr, &lower);
+                                if (upper_attr && dwarf_formudata(upper_attr, &value) == 0 &&
+                                    value >= lower)
+                                    count = value - lower + 1;
+                            }
+                            break;
+                        }
+                        Dwarf_Die sibling;
+                        if (dwarf_siblingof(&child, &sibling) != 0 ||
+                            sibling.addr == child.addr)
+                            break;
+                        child = sibling;
+                    } while (true);
+                }
+                if (count == 0 && info->target && info->target->size &&
+                    info->size >= info->target->size)
+                    count = info->size / info->target->size;
+                info->count = count;
+                if (info->target)
+                    info->size = info->target->size * static_cast<std::size_t>(count);
+                info->name = (info->target ? info->target->name : std::string("?")) +
+                             " [" + std::to_string(count) + "]";
+                break;
+            }
+            case DW_TAG_structure_type:
+            case DW_TAG_class_type:
+            case DW_TAG_union_type: {
+                const bool is_union = tag == DW_TAG_union_type;
+                info->type = is_union ? type_info::kind::union_type
+                                      : type_info::kind::struct_type;
+                info->name = (is_union ? "union " : "struct ") +
+                             (name.empty() ? std::string("<anonymous>") : name);
+                Dwarf_Die child;
+                if (dwarf_child(&die, &child) == 0) {
+                    do {
+                        if (dwarf_tag(&child) != DW_TAG_member) {
+                            Dwarf_Die sibling;
+                            if (dwarf_siblingof(&child, &sibling) != 0 ||
+                                sibling.addr == child.addr)
+                                break;
+                            child = sibling;
+                            continue;
+                        }
+                        Dwarf_Attribute attr;
+                        Dwarf_Word member_offset = 0;
+                        auto *location =
+                            dwarf_attr_integrate(&child, DW_AT_data_member_location, &attr);
+                        if (location) {
+                            if (dwarf_formudata(location, &member_offset) != 0) {
+                                Dwarf_Op *ops = nullptr;
+                                std::size_t count = 0;
+                                if (dwarf_getlocation(location, &ops, &count) == 0 && ops &&
+                                    count == 1 && ops[0].atom == DW_OP_plus_uconst)
+                                    member_offset = ops[0].number;
+                            }
+                        }
+                        // Bitfields need bit-level extraction; skip them for now.
+                        Dwarf_Attribute bit_attr;
+                        if (dwarf_attr_integrate(&child, DW_AT_bit_size, &bit_attr) ||
+                            dwarf_attr_integrate(&child, DW_AT_data_bit_offset, &bit_attr)) {
+                            Dwarf_Die sibling;
+                            if (dwarf_siblingof(&child, &sibling) != 0 ||
+                                sibling.addr == child.addr)
+                                break;
+                            child = sibling;
+                            continue;
+                        }
+                        type_member member;
+                        member.name = attribute_string(child, DW_AT_name);
+                        member.offset = member_offset;
+                        Dwarf_Attribute type_attr;
+                        Dwarf_Die member_type;
+                        auto *ref = dwarf_attr_integrate(&child, DW_AT_type, &type_attr);
+                        if (!member.name.empty() && ref &&
+                            dwarf_formref_die(ref, &member_type)) {
+                            member.type = resolve_type(member_type, depth + 1);
+                            info->members.push_back(std::move(member));
+                        }
+                        Dwarf_Die sibling;
+                        if (dwarf_siblingof(&child, &sibling) != 0 ||
+                            sibling.addr == child.addr)
+                            break;
+                        child = sibling;
+                    } while (true);
+                }
+                break;
+            }
+            case DW_TAG_typedef: {
+                info->type = type_info::kind::alias;
+                info->name = name.empty() ? "?" : name;
+                Dwarf_Die target;
+                if (referenced_type(target))
+                    info->target = resolve_type(target, depth + 1);
+                if (info->target && info->size == 0)
+                    info->size = info->target->size;
+                break;
+            }
+            case DW_TAG_const_type:
+            case DW_TAG_volatile_type:
+            case DW_TAG_restrict_type:
+            case DW_TAG_atomic_type: {
+                info->type = type_info::kind::alias;
+                Dwarf_Die target;
+                if (referenced_type(target))
+                    info->target = resolve_type(target, depth + 1);
+                const char *prefix = tag == DW_TAG_const_type ? "const " :
+                                     tag == DW_TAG_volatile_type ? "volatile " :
+                                     tag == DW_TAG_restrict_type ? "restrict " : "atomic ";
+                info->name = std::string(prefix) +
+                             (info->target ? info->target->name : std::string("?"));
+                if (info->target && info->size == 0)
+                    info->size = info->target->size;
+                break;
+            }
+            case DW_TAG_enumeration_type: {
+                info->type = type_info::kind::enum_type;
+                info->name = "enum " + (name.empty() ? std::string("<anonymous>") : name);
+                break;
+            }
+            case DW_TAG_unspecified_type: {
+                info->type = type_info::kind::base;
+                info->name = name.empty() ? "void" : name;
+                info->size = 0;
+                break;
+            }
+            default:
+                info->type = type_info::kind::unknown;
+                info->name = name.empty() ? "?" : name;
+                break;
+            }
+            return info;
+        }
+
         void walk_functions(Dwarf_Die die, Dwarf_Die cu, unsigned depth, std::size_t &budget) {
             if (depth > 128 || !budget)
                 return;
             --budget;
-            if (dwarf_tag(&die) == DW_TAG_subprogram) {
+            const int tag = dwarf_tag(&die);
+            if (is_type_tag(tag))
+                type_dies.push_back(die);
+            if (tag == DW_TAG_subprogram) {
                 function_record record;
                 record.source_name = attribute_string(die, DW_AT_name);
                 record.info.name = record.source_name;
@@ -338,7 +594,7 @@ namespace minidbg {
 
         void scope_variables(Dwarf_Die scope, uint64_t pc, uint64_t frame_base,
                              frame_base_info::kind frame_base_kind,
-                             std::set<std::string> &names, std::vector<debug_variable> &out) const {
+                             std::set<std::string> &names, std::vector<debug_variable> &out) {
             Dwarf_Die child;
             if (dwarf_child(&scope, &child) != 0)
                 return;
@@ -346,6 +602,19 @@ namespace minidbg {
                 int tag = dwarf_tag(&child);
                 if (tag == DW_TAG_variable || tag == DW_TAG_formal_parameter) {
                     auto variable = read_variable(child, pc, frame_base, frame_base_kind);
+                    if (!variable.name.empty()) {
+                        Dwarf_Attribute type_attr;
+                        Dwarf_Die type_die;
+                        auto *ref = dwarf_attr_integrate(&child, DW_AT_type, &type_attr);
+                        if (ref && dwarf_formref_die(ref, &type_die)) {
+                            variable.type = resolve_type(type_die);
+                            if (variable.type) {
+                                variable.type_name = variable.type->name;
+                                if (variable.type->size)
+                                    variable.size = variable.type->size;
+                            }
+                        }
+                    }
                     if (!variable.name.empty() && names.insert(variable.name).second)
                         out.push_back(std::move(variable));
                 }
@@ -485,6 +754,19 @@ namespace minidbg {
             result.push_back(std::move(frame));
         }
         return result;
+    }
+
+    std::shared_ptr<type_info> debug_info::type_by_name(const std::string &name) const {
+        m_impl->ensure_loaded();
+        for (auto &die : m_impl->type_dies) {
+            const std::string candidate = attribute_string(die, DW_AT_name);
+            if (candidate.empty())
+                continue;
+            if (candidate == name || "struct " + candidate == name ||
+                "union " + candidate == name || "enum " + candidate == name)
+                return m_impl->resolve_type(die);
+        }
+        return nullptr;
     }
 
     frame_base_info debug_info::frame_base(uint64_t link_pc) const {

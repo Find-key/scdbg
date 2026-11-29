@@ -93,7 +93,7 @@ int main(int argc, char *argv[]) {
         return 0;
     }
     if (opts.version) {
-        std::cout << "minidbg 0.1\n";
+        std::cout << "scdbg 0.1\n";
         return 0;
     }
 

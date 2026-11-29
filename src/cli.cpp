@@ -24,10 +24,10 @@ namespace minidbg {
 
     std::string usage_text() {
         return
-            "Usage: minidbg [OPTIONS] PROGRAM [ARGS...]\n"
-            "       minidbg [OPTIONS] --args PROGRAM [ARGS...]\n"
-            "       minidbg [OPTIONS] -- PROGRAM [ARGS...]\n"
-            "       minidbg [OPTIONS] --attach PID\n"
+            "Usage: scdbg [OPTIONS] PROGRAM [ARGS...]\n"
+            "       scdbg [OPTIONS] --args PROGRAM [ARGS...]\n"
+            "       scdbg [OPTIONS] -- PROGRAM [ARGS...]\n"
+            "       scdbg [OPTIONS] --attach PID\n"
             "\n"
             "Options:\n"
             "  --batch, -batch         Run non-interactively: execute -ex commands (or\n"
@@ -39,10 +39,10 @@ namespace minidbg {
             "  -V, --version           Show version.\n"
             "\n"
             "Examples:\n"
-            "  minidbg ./build/hello\n"
-            "  minidbg --batch -ex 'break main' -ex c -ex 'bt' --args ./build/hello\n"
-            "  printf 'break main\\nc\\n' | minidbg --batch ./build/hello\n"
-            "  minidbg --batch -ex 'register read rip' -ex detach --attach 1234\n";
+            "  scdbg ./build/hello\n"
+            "  scdbg --batch -ex 'break main' -ex c -ex 'bt' --args ./build/hello\n"
+            "  printf 'break main\\nc\\n' | scdbg --batch ./build/hello\n"
+            "  scdbg --batch -ex 'register read rip' -ex detach --attach 1234\n";
     }
 
     cli_options parse_cli(int argc, char *argv[]) {
