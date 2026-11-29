@@ -1,15 +1,17 @@
 #include "vmmap.hpp"
 
-#include <fstream>
+#include "maps.hpp"
+
+#include <cstdio>
 #include <iomanip>
 #include <iostream>
 #include <string>
 
 namespace minidbg {
     void print_vmmap(pid_t pid, uint64_t pc) {
-        std::ifstream maps("/proc/" + std::to_string(pid) + "/maps");
-        if (!maps) {
-            std::cerr << "cannot open /proc/" << pid << "/maps" << std::endl;
+        const auto entries = read_process_maps(pid);
+        if (entries.empty()) {
+            std::cerr << "cannot read /proc/" << pid << "/maps" << std::endl;
             return;
         }
 
@@ -19,22 +21,20 @@ namespace minidbg {
                   << "object" << std::endl;
         std::cout << std::string(72, '-') << std::endl;
 
-        std::string addr_range, perm, offset, dev, inode, path;
+        for (const auto &entry : entries) {
+            char range[64];
+            std::snprintf(range, sizeof(range), "%lx-%lx", static_cast<unsigned long>(entry.start),
+                          static_cast<unsigned long>(entry.end));
 
-        while (maps >> addr_range >> perm >> offset >> dev >> inode) {
-            std::getline(maps >> std::ws, path);
+            char offset[32];
+            std::snprintf(offset, sizeof(offset), "%08lx",
+                          static_cast<unsigned long>(entry.offset));
 
-            uint64_t start = 0, end = 0;
-            auto dash = addr_range.find('-');
-            if (dash != std::string::npos) {
-                start = std::stoul(addr_range.substr(0, dash), nullptr, 16);
-                end = std::stoul(addr_range.substr(dash + 1), nullptr, 16);
-            }
-            bool hit = (pc >= start && pc < end);
+            const bool hit = entry.contains(pc);
 
-            std::cout << std::left << std::setw(3) << (hit ? ">" : " ") << std::setw(34)
-                      << addr_range << std::setw(6) << perm << std::setw(10) << offset
-                      << std::setw(8) << dev << std::setw(8) << inode << path << std::endl;
+            std::cout << std::left << std::setw(3) << (hit ? ">" : " ") << std::setw(34) << range
+                      << std::setw(6) << entry.perms << std::setw(10) << offset << std::setw(8)
+                      << entry.dev << std::setw(8) << entry.inode << entry.path << std::endl;
         }
     }
 

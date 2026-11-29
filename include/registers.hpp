@@ -8,6 +8,8 @@
 #include <sys/types.h>
 
 namespace minidbg {
+    class target;
+
     enum class reg {
         rax,
         rbx,
@@ -48,11 +50,13 @@ namespace minidbg {
 
     extern const std::array<reg_descriptor, n_registers> g_register_descriptors;
 
-    uint64_t get_register_value(pid_t pid, reg r);
-    void set_register_value(pid_t pid, reg r, uint64_t value);
-    uint64_t get_register_value_from_dwarf_register(pid_t pid, unsigned regnum);
+    uint64_t get_register_value(target &t, reg r);
+    bool set_register_value(target &t, reg r, uint64_t value);
+    uint64_t get_register_value_from_dwarf_register(target &t, unsigned regnum);
     std::string get_register_name(reg r);
-    reg get_register_from_name(const std::string &name);
+
+    // 找不到名字时返回 false，不返回 end() 解引用。
+    bool find_register(const std::string &name, reg &out);
 } // namespace minidbg
 
 #endif

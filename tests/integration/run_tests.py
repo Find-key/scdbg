@@ -1,0 +1,1099 @@
+#!/usr/bin/env python3
+"""Integration tests for minidbg.
+
+The harness compiles its own fixtures into a temporary directory, so it works
+with both the CMake build and a manually built binary:
+
+    python3 tests/integration/run_tests.py --mydbg ./build/minidbg
+
+Every test drives the debugger in --batch mode and asserts on the combined
+output. Addresses from PIE targets are intentionally never asserted exactly.
+"""
+
+import argparse
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import textwrap
+import time
+
+SOURCES = {
+    "dw5_recursive": '__attribute__((noinline)) int recurse(int n) {\n    int value = n;\n    if (n) value += recurse(n - 1);\n    return value;\n}\nint main() { return recurse(2); }\n',
+    "dw5_framebase": 'int main() {\n    int value = 77;\n    return value;\n}\n',
+    "dw5_values": 'int main() {\n    static int counter = 77;\n    int *p = &counter;\n    int value = *p;\n    return value;\n}\n',
+    "dw5_plugin": 'extern "C" int plugin_tick() {\n    int value = 41;\n    ++value;\n    return value;\n}\n',
+    "bp_fault": textwrap.dedent(
+        """\
+        extern "C" void fault();
+        asm(".text\\n.global fault\\n.type fault,@function\\n"
+            "fault: movl $7, 0\\nret\\n.size fault,.-fault\\n");
+        int main() { fault(); return 0; }
+        """
+    ),
+    "bp_line": 'volatile int watched = 0;\nint main() {\n    watched = 1; watched = 2;\n    return 0;\n}\n',
+    "bp_store": textwrap.dedent(
+        """\
+        #include <cstdio>
+        extern "C" { volatile int watched = 0; void store_once(); }
+        asm(".text\\n.global store_once\\n.type store_once,@function\\n"
+            "store_once: movl $7, watched(%rip)\\nret\\n.size store_once,.-store_once\\n");
+        int main() { store_once(); std::printf("store=%d\\n", watched); return 0; }
+        """
+    ),
+    "bp_plugin": 'extern "C" int plugin_tick() { return 42; }\n',
+    "bp_dlopen_pair": textwrap.dedent(
+        """\
+        #include <dlfcn.h>
+        #include <cstdio>
+        int main(int argc, char **argv) {
+            if (argc != 3) return 1;
+            void *a = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
+            void *b = dlopen(argv[2], RTLD_NOW | RTLD_LOCAL);
+            if (!a || !b) return 2;
+            auto first = reinterpret_cast<int(*)()>(dlsym(a, "plugin_tick"));
+            auto second = reinterpret_cast<int(*)()>(dlsym(b, "plugin_tick"));
+            if (!first || !second || first() != 42 || second() != 42) return 3;
+            dlclose(a); dlclose(b);
+            std::puts("pair-done");
+            return 0;
+        }
+        """
+    ),
+    "bp_dlopen": textwrap.dedent(
+        """\
+        #include <dlfcn.h>
+        #include <cstdio>
+        int main(int argc, char **argv) {
+            if (argc != 2) return 1;
+            for (int i = 0; i < 2; ++i) {
+                void *handle = dlopen(argv[1], RTLD_NOW);
+                if (!handle) return 2;
+                auto tick = reinterpret_cast<int(*)()>(dlsym(handle, "plugin_tick"));
+                if (!tick || tick() != 42) return 3;
+                if (dlclose(handle)) return 4;
+            }
+            std::puts("dlopen-done");
+            return 0;
+        }
+        """
+    ),
+    "bp_loop": textwrap.dedent(
+        """\
+        #include <cstdio>
+        volatile int watched = 0;
+        extern "C" __attribute__((noinline)) void tick(int n) {
+            asm volatile("" : : "r"(n) : "memory");
+            watched = n;
+        }
+        int main() {
+            for (int i = 1; i <= 4; ++i) tick(i);
+            std::printf("done=%d\\n", watched);
+            return 0;
+        }
+        """
+    ),
+    "hello": textwrap.dedent(
+        """\
+        #include <cstdio>
+        int main() {
+            int x = 1;
+            x += 2;
+            std::printf("hello %d\\n", x);
+            return 0;
+        }
+        """
+    ),
+    "nested": textwrap.dedent(
+        """\
+        int c(int x) {
+            int y = x * 2;
+            return y + 1;
+        }
+        int b(int x) {
+            int z = c(x);
+            return z;
+        }
+        int main() {
+            int a = 7;
+            return b(a);
+        }
+        """
+    ),
+    "crash": textwrap.dedent(
+        """\
+        int main() {
+            int *p = nullptr;
+            return *p;
+        }
+        """
+    ),
+    "args": textwrap.dedent(
+        """\
+        #include <cstdio>
+        int main(int argc, char **argv) {
+            std::printf("argc=%d\\n", argc);
+            for (int i = 1; i < argc; ++i) std::printf("arg%d=%s\\n", i, argv[i]);
+            return 0;
+        }
+        """
+    ),
+    "sleepy": textwrap.dedent(
+        """\
+        #include <sys/prctl.h>
+        #include <unistd.h>
+        int main() {
+        #ifdef PR_SET_PTRACER
+            prctl(PR_SET_PTRACER, PR_SET_PTRACER_ANY, 0, 0, 0);
+        #endif
+            for (;;) pause();
+        }
+        """
+    ),
+    "strings": textwrap.dedent(
+        """\
+        char message[] = "hello-minidbg";
+        int main() { return message[0] == 'h' ? 0 : 1; }
+        """
+    ),
+    "sigwait": textwrap.dedent(
+        """\
+        #include <csignal>
+        #include <cstdio>
+        volatile sig_atomic_t got = 0;
+        void handler(int) { got = 1; }
+        int main() {
+            std::signal(SIGUSR1, handler);
+            while (!got) { }
+            std::printf("got signal\\n");
+            return 0;
+        }
+        """
+    ),
+}
+
+DWARF4 = ["-g", "-O0", "-gdwarf-4", "-fno-omit-frame-pointer"]
+
+
+class Harness:
+    def __init__(self, mydbg, cxx, workdir, require_disasm=False):
+        self.mydbg = mydbg
+        self.cxx = cxx
+        self.workdir = workdir
+        self.require_disasm = require_disasm
+        self.programs = {}
+        self.sources = {}
+
+    def build(self, name, source_name, flags):
+        source = SOURCES[source_name]
+        source_path = os.path.join(self.workdir, name + ".cpp")
+        executable = os.path.join(self.workdir, name)
+        with open(source_path, "w", encoding="utf-8") as handle:
+            handle.write(source)
+
+        command = [self.cxx, "-std=c++14", source_path, "-o", executable] + flags
+        result = subprocess.run(command, capture_output=True, text=True)
+        if result.returncode != 0:
+            raise RuntimeError(
+                "failed to compile %s:\n%s\n%s" % (name, " ".join(command), result.stderr)
+            )
+
+        self.programs[name] = executable
+        self.sources[name] = source_path
+        return executable
+
+    def run(self, program, commands=None, program_args=None, stdin=None, timeout=30):
+        argv = [self.mydbg, "--batch"]
+        for command in commands or []:
+            argv += ["-ex", command]
+        argv += ["--args", program] + list(program_args or [])
+
+        env = os.environ.copy()
+        env["DEBUGINFOD_URLS"] = ""  # Regressions use local fixtures, never remote debug servers.
+        env.setdefault("ASAN_OPTIONS", "detect_leaks=0")
+        try:
+            result = subprocess.run(
+                argv,
+                input=stdin,
+                text=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                timeout=timeout,
+                env=env,
+            )
+        except subprocess.TimeoutExpired as error:
+            output = error.stdout or ""
+            if isinstance(output, bytes):
+                output = output.decode("utf-8", "replace")
+            return 124, output
+        return result.returncode, result.stdout
+
+    def run_attach(self, pid, commands=None, stdin=None, timeout=30):
+        argv = [self.mydbg, "--batch"]
+        for command in commands or []:
+            argv += ["-ex", command]
+        argv += ["--attach", str(pid)]
+
+        env = os.environ.copy()
+        env["DEBUGINFOD_URLS"] = ""
+        env.setdefault("ASAN_OPTIONS", "detect_leaks=0")
+        try:
+            result = subprocess.run(
+                argv,
+                input=stdin,
+                text=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                timeout=timeout,
+                env=env,
+            )
+        except subprocess.TimeoutExpired as error:
+            output = error.stdout or ""
+            if isinstance(output, bytes):
+                output = output.decode("utf-8", "replace")
+            return 124, output
+        return result.returncode, result.stdout
+
+    def run_raw(self, arguments, timeout=30):
+        env = os.environ.copy()
+        env.setdefault("ASAN_OPTIONS", "detect_leaks=0")
+        result = subprocess.run(
+            [self.mydbg] + arguments,
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=timeout,
+            env=env,
+        )
+        return result.returncode, result.stdout + result.stderr
+
+
+def require(condition, message, output):
+    if not condition:
+        raise AssertionError(message + "\n--- debugger output ---\n" + output)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--mydbg", required=True, help="path to the minidbg binary")
+    parser.add_argument("--cxx", default=os.environ.get("CXX", "g++"))
+    parser.add_argument("--filter", default="", help="only run tests whose name contains this")
+    parser.add_argument(
+        "--require-disasm",
+        action="store_true",
+        help="fail if the binary was built without Capstone",
+    )
+    parser.add_argument("--keep", action="store_true", help="keep the temporary fixture directory")
+    args = parser.parse_args()
+
+    mydbg = os.path.abspath(args.mydbg)
+    if not os.path.isfile(mydbg):
+        print("error: mydbg binary not found: %s" % mydbg)
+        return 1
+
+    workdir = tempfile.mkdtemp(prefix="minidbg-tests-")
+    harness = Harness(mydbg, args.cxx, workdir, require_disasm=args.require_disasm)
+
+    try:
+        harness.build("hello_dwarf4", "hello", DWARF4)
+        harness.build("bp_loop", "bp_loop", DWARF4)
+        harness.build("bp_store", "bp_store", DWARF4 + ["-no-pie", "-fno-pie"])
+        harness.build("bp_fault", "bp_fault", DWARF4)
+        harness.build("bp_line", "bp_line", DWARF4 + ["-no-pie", "-fno-pie"])
+        harness.build("bp_plugin.so", "bp_plugin", DWARF4 + ["-shared", "-fPIC"])
+        harness.build("bp_plugin2.so", "bp_plugin", DWARF4 + ["-shared", "-fPIC"])
+        harness.build("bp_dlopen", "bp_dlopen", DWARF4 + ["-ldl"])
+        harness.build("bp_dlopen_pair", "bp_dlopen_pair", DWARF4 + ["-ldl"])
+        harness.build("bp_loop_nopie", "bp_loop", DWARF4 + ["-no-pie", "-fno-pie"])
+        harness.build("hello_nopie", "hello", DWARF4 + ["-no-pie", "-fno-pie"])
+        harness.build("hello_dwarf5", "hello", ["-g", "-O0", "-gdwarf-5"])
+        harness.build("nested_dwarf5", "nested", ["-g", "-O0", "-gdwarf-5", "-fno-omit-frame-pointer"])
+        harness.build("nested_default", "nested", ["-g", "-O0", "-fno-omit-frame-pointer"])
+        harness.build("nested_dwarf5_nopie", "nested", ["-g", "-O0", "-gdwarf-5", "-no-pie", "-fno-pie"])
+        harness.build("nested_separate", "nested", ["-g", "-O0", "-gdwarf-5"])
+        harness.build("dw5_values", "dw5_values", ["-g", "-O0", "-gdwarf-5"])
+        harness.build("dw5_framebase", "dw5_framebase", ["-g", "-O0", "-gdwarf-5", "-fno-omit-frame-pointer", "-no-pie"])
+        fb_source = harness.sources["dw5_framebase"]
+        fb_asm = fb_source + ".s"
+        subprocess.run([args.cxx, "-S", "-g", "-O0", "-gdwarf-5", "-fno-omit-frame-pointer",
+                        "-no-pie", fb_source, "-o", fb_asm], check=True)
+        with open(fb_asm, encoding="utf-8") as handle:
+            assembly = handle.read()
+        # Equivalent valid location descriptions: CFA-20 == rbp-4 on x86-64.
+        # This exercises the register frame-base emitted by other compilers.
+        assembly, bases = re.subn(r"(\.byte\s+)0x9c\b", r"\g<1>0x56", assembly)
+        assembly, offsets = re.subn(r"(\.sleb128\s+)-20\b", r"\g<1>-4", assembly)
+        if bases != 1 or offsets != 1:
+            raise RuntimeError("frame-base fixture assembly shape changed")
+        with open(fb_asm, "w", encoding="utf-8") as handle:
+            handle.write(assembly)
+        subprocess.run([args.cxx, "-no-pie", fb_asm, "-o", harness.programs["dw5_framebase"]], check=True)
+        harness.build("dw5_recursive", "dw5_recursive", ["-g", "-O0", "-gdwarf-5", "-fno-omit-frame-pointer", "-no-pie"])
+        rec_asm = harness.sources["dw5_recursive"] + ".s"
+        subprocess.run([args.cxx, "-S", "-g", "-O0", "-gdwarf-5", "-fno-omit-frame-pointer",
+                        "-no-pie", harness.sources["dw5_recursive"], "-o", rec_asm], check=True)
+        with open(rec_asm, encoding="utf-8") as handle:
+            assembly = handle.read()
+        assembly = re.sub(r"(\.byte\s+)0x9c\b", r"\g<1>0x56", assembly)
+        assembly = re.sub(r"(\.sleb128\s+)(-\d+)\b",
+                          lambda m: m[1] + str(int(m[2]) + 16), assembly)
+        with open(rec_asm, "w", encoding="utf-8") as handle:
+            handle.write(assembly)
+        subprocess.run([args.cxx, "-no-pie", rec_asm, "-o", harness.programs["dw5_recursive"]], check=True)
+        harness.build("dw5_plugin.so", "dw5_plugin", ["-g", "-O0", "-gdwarf-5", "-shared", "-fPIC"])
+        separate = harness.programs["nested_separate"]
+        subprocess.run(["objcopy", "--only-keep-debug", separate, separate + ".debug"], check=True)
+        subprocess.run(["strip", "--strip-debug", separate], check=True)
+        subprocess.run(["objcopy", "--add-gnu-debuglink=" + separate + ".debug", separate], check=True)
+        harness.build("hello_nodebug", "hello", ["-g0", "-O0"])
+        harness.build("nested", "nested", DWARF4)
+        harness.build("crash", "crash", DWARF4)
+        harness.build("args", "args", DWARF4)
+        harness.build("sleepy", "sleepy", DWARF4)
+        harness.build("sigwait", "sigwait", DWARF4)
+        harness.build("strings_nopie", "strings", DWARF4 + ["-no-pie", "-fno-pie"])
+    except Exception as error:  # noqa: BLE001 - setup failure should be reported verbatim
+        print("setup failed: %s" % error)
+        if not args.keep:
+            shutil.rmtree(workdir, ignore_errors=True)
+        return 1
+
+    hello = harness.programs["hello_dwarf4"]
+    hello_nopie = harness.programs["hello_nopie"]
+    hello_dwarf5 = harness.programs["hello_dwarf5"]
+    hello_nodebug = harness.programs["hello_nodebug"]
+    nested = harness.programs["nested"]
+    nested_source = harness.sources["nested"]
+    crash = harness.programs["crash"]
+    args_program = harness.programs["args"]
+    sleepy = harness.programs["sleepy"]
+    sigwait = harness.programs["sigwait"]
+    sigwait_source = harness.sources["sigwait"]
+    strings_nopie = harness.programs["strings_nopie"]
+
+    def test_help():
+        code, output = harness.run_raw(["--help"])
+        require(code == 0, "expected exit code 0", output)
+        require("Usage:" in output, "missing usage text", output)
+
+    def test_version():
+        code, output = harness.run_raw(["--version"])
+        require(code == 0, "expected exit code 0", output)
+        require("minidbg" in output, "missing version string", output)
+
+    def test_no_program():
+        code, output = harness.run_raw([])
+        require(code == 2, "expected exit code 2", output)
+        require("no program specified" in output, "missing error message", output)
+
+    def test_basic_break():
+        code, output = harness.run(hello, ["break main", "c"])
+        require(code == 0, "expected exit code 0", output)
+        require("Set breakpoint at address 0x" in output, "breakpoint was not set", output)
+        require("Hit breakpoint" in output, "breakpoint was not hit", output)
+        require("int x = 1;" in output, "source line was not shown", output)
+
+    def test_empty_input_does_not_crash():
+        code, output = harness.run(hello, [], stdin="\n\nc\n")
+        require(code == 0, "expected exit code 0", output)
+        require("exited with code 0" in output, "target did not exit", output)
+        require("Assertion" not in output, "stl assertion fired", output)
+
+    def test_duplicate_breakpoint():
+        code, output = harness.run(
+            hello, ["break main", "break main", "c", "register read rip"]
+        )
+        require(code == 0, "expected exit code 0", output)
+        require("Breakpoint already set" in output, "duplicate was not reported", output)
+        require(output.count("Hit breakpoint") == 1, "breakpoint was hit more than once", output)
+
+    def test_invalid_line_number():
+        code, output = harness.run(hello, ["break foo:abc"])
+        require(code == 1, "expected exit code 1", output)
+        require("invalid line number" in output, "missing error message", output)
+        require("terminate" not in output, "debugger terminated", output)
+
+    def test_unknown_register():
+        code, output = harness.run(hello, ["register read nope"])
+        require(code == 1, "expected exit code 1", output)
+        require("unknown register" in output, "missing error message", output)
+
+    def test_invalid_memory_read():
+        code, output = harness.run(hello, ["memory read 0x1"])
+        require(code == 1, "expected exit code 1", output)
+        require("cannot read memory" in output, "missing error message", output)
+        require("ffffffffffffffff" not in output, "error was reported as data", output)
+
+    def test_invalid_breakpoint_address():
+        code, output = harness.run(hello, ["break 0x1"])
+        require(code == 1, "expected exit code 1", output)
+        require("failed to set breakpoint" in output, "missing error message", output)
+        require("Set breakpoint at address 0x1" not in output, "failure was reported as success", output)
+
+    def test_exit_handling():
+        code, output = harness.run(hello, ["c", "register read rip"])
+        require(code == 1, "expected exit code 1", output)
+        require("exited with code 0" in output, "exit was not reported", output)
+        require("not being run" in output, "command after exit was not rejected", output)
+        require("Unknown signal" not in output, "garbage signal was reported", output)
+
+    def test_dwarf5_graceful():
+        code, output = harness.run(hello_dwarf5, ["break main", "c"])
+        require(code == 0, "expected exit code 0", output)
+        require("int x = 1;" in output, "DWARF5 source view missing", output)
+        require("disabled" not in output, "DWARF5 was downgraded", output)
+        require("Hit breakpoint" in output, "DWARF5 breakpoint failed", output)
+        require("format_error" not in output, "libelfin format_error leaked", output)
+        require("terminate" not in output, "debugger terminated", output)
+
+    def test_non_pie_base():
+        code, output = harness.run(hello_nopie, ["break main", "c"])
+        require(code == 0, "expected exit code 0", output)
+        require(
+            re.search(r"Set breakpoint at address 0x4[0-9a-f]+", output) is not None,
+            "non-PIE breakpoint address is wrong",
+            output,
+        )
+        require("Hit breakpoint" in output, "breakpoint was not hit", output)
+
+    def test_no_debug_symbols():
+        code, output = harness.run(hello_nodebug, ["break main", "c", "bt"])
+        require(code == 0, "expected exit code 0", output)
+        require("No DWARF debug information" in output, "address-only mode not reported", output)
+        require("Hit breakpoint" in output, "ELF-symbol breakpoint failed", output)
+        require(
+            re.search(r"frame #0: 0x[0-9a-f]+ in main", output) is not None,
+            "ELF-symbol backtrace failed",
+            output,
+        )
+
+    def test_backtrace_alias():
+        code, output = harness.run(nested, ["break c", "c", "bt"])
+        require(code == 0, "expected exit code 0", output)
+        for pattern in (
+            r"frame #0: 0x[0-9a-f]+ in c",
+            r"frame #1: 0x[0-9a-f]+ in b",
+            r"frame #2: 0x[0-9a-f]+ in main",
+        ):
+            require(re.search(pattern, output) is not None, "missing " + pattern, output)
+
+    def test_variables_alias():
+        code, output = harness.run(nested, ["break c", "c", "next", "vars"])
+        require(code == 0, "expected exit code 0", output)
+        require("y @" in output, "variable y was not shown", output)
+        require("0xe" in output, "y has the wrong value", output)
+
+    def test_source_line_breakpoint():
+        lines = SOURCES["nested"].splitlines()
+        line = lines.index("    int y = x * 2;") + 1
+        code, output = harness.run(nested, ["break %s:%d" % (nested_source, line), "c"])
+        require(code == 0, "expected exit code 0", output)
+        require("Hit breakpoint" in output, "source-line breakpoint was not hit", output)
+        require("int y = x * 2;" in output, "wrong source line was shown", output)
+
+    def test_source_line_suffix():
+        lines = SOURCES["nested"].splitlines()
+        line = lines.index("    int y = x * 2;") + 1
+        code, output = harness.run(nested, ["break nested.cpp:%d" % line, "c"])
+        require(code == 0, "expected exit code 0", output)
+        require("Hit breakpoint" in output, "suffix match was not accepted", output)
+
+    def test_decimal_address_breakpoint():
+        code, output = harness.run(hello_nopie, ["symbol main"])
+        require(code == 0, "symbol lookup failed", output)
+        match = re.search(r"main func 0x([0-9a-fA-F]+)", output)
+        require(match is not None, "could not parse main address", output)
+        decimal = str(int(match.group(1), 16))
+
+        code, output = harness.run(hello_nopie, ["break " + decimal, "c"])
+        require(code == 0, "expected exit code 0", output)
+        require("Hit breakpoint" in output, "decimal breakpoint was not hit", output)
+
+    def test_star_address_breakpoint():
+        code, output = harness.run(hello_nopie, ["symbol main"])
+        require(code == 0, "symbol lookup failed", output)
+        match = re.search(r"main func 0x([0-9a-fA-F]+)", output)
+        require(match is not None, "could not parse main address", output)
+        address = match.group(1)
+
+        code, output = harness.run(hello_nopie, ["break *0x" + address, "c"])
+        require(code == 0, "expected exit code 0", output)
+        require(
+            "Hit breakpoint at address 0x" + address in output,
+            "break *0x... did not stop at the exact address",
+            output,
+        )
+
+    def test_target_arguments():
+        code, output = harness.run(args_program, ["c"], program_args=["one", "two"])
+        require(code == 0, "expected exit code 0", output)
+        require("arg1=one" in output, "first argument was not forwarded", output)
+        require("arg2=two" in output, "second argument was not forwarded", output)
+
+    def test_attach_detach():
+        process = subprocess.Popen([sleepy])
+        try:
+            time.sleep(0.4)
+            code, output = harness.run_attach(
+                process.pid, ["register read rip", "bt", "detach"]
+            )
+            require(code == 0, "attach/detach failed", output)
+            require("Attached to process" in output, "attach was not reported", output)
+            require("Detached from process" in output, "detach was not reported", output)
+            require(
+                re.search(r"frame #0: 0x[0-9a-f]+", output) is not None,
+                "backtrace after attach failed",
+                output,
+            )
+            require(process.poll() is None, "target died during attach/detach", output)
+        finally:
+            if process.poll() is None:
+                process.kill()
+            process.wait()
+
+    def test_signal_delivery():
+        lines = SOURCES["sigwait"].splitlines()
+        line = lines.index("    while (!got) { }") + 1
+        code, output = harness.run(
+            sigwait, ["break %s:%d" % (sigwait_source, line), "c", "signal 10"]
+        )
+        require(code == 0, "signal delivery failed", output)
+        require("got signal" in output, "target did not receive SIGUSR1", output)
+        require("exited with code 0" in output, "target did not exit cleanly", output)
+
+    def test_examine_memory():
+        code, output = harness.run(hello, ["break main", "c", "x/2gx $rsp"])
+        require(code == 0, "x command failed", output)
+        require(
+            re.search(r"0x[0-9a-f]+: 0x[0-9a-f]{16}", output) is not None,
+            "x/2gx did not print two 8-byte values",
+            output,
+        )
+        require("<invalid>" not in output, "x read invalid memory", output)
+
+    def test_examine_string():
+        code, output = harness.run(strings_nopie, ["symbol message"])
+        require(code == 0, "symbol lookup failed", output)
+        match = re.search(r"message object 0x([0-9a-fA-F]+)", output)
+        require(match is not None, "could not parse message address", output)
+
+        code, output = harness.run(strings_nopie, ["x/s 0x" + match.group(1)])
+        require(code == 0, "x/s failed", output)
+        require('"hello-minidbg"' in output, "x/s did not print the string", output)
+
+    def test_search_memory():
+        code, output = harness.run(hello, ["break main", "c", 'search "/bin/sh"'])
+        require(code == 0, "search failed", output)
+        require("match(es)" in output, "search did not report matches", output)
+
+    def test_got_and_plt():
+        code, output = harness.run(hello, ["break main", "c", "got", "plt"])
+        require(code == 0, "got/plt failed", output)
+        require("GOT entries" in output, "missing GOT header", output)
+        require("printf" in output, "printf is missing from GOT/PLT", output)
+        require("PLT entries" in output, "missing PLT header", output)
+        require("printf@plt" in output, "printf@plt is missing", output)
+
+    def test_checksec():
+        code, output = harness.run(hello, ["checksec"])
+        require(code == 0, "checksec failed", output)
+        require("PIE enabled" in output, "PIE not detected", output)
+        require("NX enabled" in output, "NX not detected", output)
+        require("RELRO" in output, "RELRO not detected", output)
+
+        code, output = harness.run(hello_nopie, ["checksec"])
+        require(code == 0, "checksec failed on non-PIE", output)
+        require("No PIE" in output, "non-PIE not detected", output)
+
+    def test_disassembly_formats():
+        code, output = harness.run(hello, ["break main", "c", "x/4i $rip"])
+        require(code == 0, "x/i failed", output)
+
+        if "disassembler unavailable" in output:
+            if harness.require_disasm:
+                raise AssertionError("Capstone is required but the binary has no disassembler\n"
+                                     + output)
+            return
+
+        require("->" in output, "current instruction was not marked", output)
+        require(
+            re.search(r"0x[0-9a-f]{16}\s+<[^>]+>\s+[0-9a-f ]+\s+\w+", output) is not None,
+            "disassembly column format is wrong",
+            output,
+        )
+        require(any(mnemonic in output for mnemonic in ("lea", "mov", "push")),
+                "no known mnemonic in output", output)
+
+    def test_nearpc():
+        code, output = harness.run(hello, ["break main", "c", "nearpc 5"])
+        require(code == 0, "nearpc failed", output)
+        if "disassembler unavailable" in output:
+            if harness.require_disasm:
+                raise AssertionError("Capstone is required but the binary has no disassembler\n"
+                                     + output)
+            return
+        require("->" in output, "nearpc did not mark the current instruction", output)
+        require("ret" in output or "lea" in output or "mov" in output,
+                "nearpc has no instructions", output)
+
+    def test_disassemble_symbol():
+        code, output = harness.run(hello, ["disassemble main 6"])
+        require(code == 0, "disassemble failed", output)
+        if "disassembler unavailable" in output:
+            if harness.require_disasm:
+                raise AssertionError("Capstone is required but the binary has no disassembler\n"
+                                     + output)
+            return
+        require("<main" in output, "disassemble did not symbolize main", output)
+        require("push" in output or "endbr64" in output or "lea" in output,
+                "disassemble has no instructions", output)
+
+    def test_libc_symbol_lookup():
+        code, output = harness.run(hello, ["break main", "c", "symbol printf"])
+        require(code == 0, "symbol lookup failed", output)
+        require("printf func 0x" in output, "printf was not found", output)
+        require("libc.so" in output, "printf was not attributed to libc", output)
+
+    def test_libc_breakpoint_and_backtrace():
+        code, output = harness.run(
+            hello, ["break main", "c", "break printf", "c", "bt"]
+        )
+        require(code == 0, "libc breakpoint failed", output)
+        require("Set breakpoint at address 0x" in output, "libc breakpoint was not set", output)
+        require("Hit breakpoint" in output, "libc breakpoint was not hit", output)
+        require(
+            re.search(r"frame #0: 0x[0-9a-f]+ in \w*printf", output, re.IGNORECASE) is not None,
+            "libc printf frame was not symbolized",
+            output,
+        )
+        require("__libc_start_main" in output, "libc caller was not symbolized", output)
+
+    def test_segfault_reporting():
+        code, output = harness.run(crash, ["c", "bt"])
+        require(code == 0, "expected exit code 0", output)
+        require("Segmentation fault at 0x0" in output, "fault address was not reported", output)
+        require("frame #0" in output, "backtrace after SIGSEGV failed", output)
+        require("Unknown signal" not in output, "garbage signal was reported", output)
+
+    def test_finish():
+        code, output = harness.run(nested, ["break c", "c", "finish"])
+        require(code == 0, "expected exit code 0", output)
+        require("return z;" in output, "finish did not return to the caller", output)
+
+    def test_quit_command():
+        code, output = harness.run(hello, ["quit", "c"])
+        require(code == 0, "expected exit code 0", output)
+        require("exited with code" not in output, "quit did not stop command execution", output)
+
+    def test_batch_stdin():
+        code, output = harness.run(hello, [], stdin="break main\nc\n")
+        require(code == 0, "expected exit code 0", output)
+        require("Hit breakpoint" in output, "stdin command was not executed", output)
+
+    def test_unknown_command():
+        code, output = harness.run(hello, ["frobnicate"])
+        require(code == 1, "expected exit code 1", output)
+        require("Unknown command" in output, "missing error message", output)
+
+    def test_help_command():
+        code, output = harness.run(hello, ["help"])
+        require(code == 0, "expected exit code 0", output)
+        require("Commands:" in output, "help text missing", output)
+        for command in ("info breakpoints", "delete <id>", "condition <id>", "commands <id>",
+                        "ignore <id>", "watch <addr>", "awatch <addr>"):
+            require(command in output, "missing breakpoint usage: " + command, output)
+
+    def test_missing_program():
+        code, output = harness.run("/nonexistent-minidbg-target", ["c"])
+        require(code == 1, "expected exit code 1", output)
+        require(
+            "cannot open" in output or "cannot execute" in output,
+            "missing program error",
+            output,
+        )
+
+    loop = harness.programs["bp_loop"]
+
+    def test_bp_pending_libc():
+        code, output = harness.run(hello, ["break printf", "info b", "c", "bt", "info b"])
+        require(code == 0, "pending libc breakpoint failed", output)
+        require("<pending>" in output, "unloaded symbol was not pending", output)
+        require(re.search(r"frame #0: 0x[0-9a-f]+ in \w*printf", output),
+                "first continue did not stop at printf", output)
+        require("Resolved breakpoint 1" in output, "pending breakpoint never resolved", output)
+
+    def test_bp_dlopen_reload():
+        code, output = harness.run(harness.programs["bp_dlopen"], ["break plugin_tick",
+            'commands 1 silent; printf "plugin-hit\\n"; continue', "c"],
+            program_args=[harness.programs["bp_plugin.so"]])
+        require(code == 0 and output.count("plugin-hit\n") == 2 and "dlopen-done" in output,
+                "pending breakpoint failed across dlopen/dlclose/reload", output)
+
+    def test_bp_watch_slots():
+        program = harness.programs["bp_loop_nopie"]
+        nm = subprocess.check_output(["nm", program], text=True)
+        address = int(re.search(r"^([0-9a-f]+) \w watched$", nm, re.M)[1], 16)
+        watch = "watch 0x%x 4" % address
+        code, output = harness.run(program, [watch] * 5)
+        require(code == 1 and "four hardware watchpoint slots" in output,
+                "fifth watchpoint did not fail cleanly", output)
+        code, output = harness.run(program, [watch, "disable 1", "enable 1", "c",
+                                            "delete 1", watch, "c", "info b"])
+        require(code == 0 and "Hit watchpoint 1" in output and "Hit watchpoint 2" in output,
+                "watchpoint enable/disable or freed slot reuse failed", output)
+
+    def test_bp_resolved_dlopen_reload():
+        source = harness.sources["bp_dlopen"]
+        line = next(i for i, text in enumerate(SOURCES["bp_dlopen"].splitlines(), 1)
+                    if "auto tick" in text)
+        code, output = harness.run(harness.programs["bp_dlopen"], [
+            "break %s:%d" % (source, line), "c", "break plugin_tick", "delete 1",
+            'commands 2 silent; printf "resolved-hit\\n"; continue', "c"],
+            program_args=[harness.programs["bp_plugin.so"]])
+        require(code == 0 and output.count("resolved-hit\n") == 2 and "dlopen-done" in output,
+                "initially resolved breakpoint missed reload", output)
+
+    def test_bp_multiple_module_locations():
+        code, output = harness.run(harness.programs["bp_dlopen_pair"], ["break plugin_tick",
+            'commands 1 silent; printf "pair-hit\\n"; continue', "c"],
+            program_args=[harness.programs["bp_plugin.so"], harness.programs["bp_plugin2.so"]])
+        require(code == 0 and output.count("pair-hit\n") == 2 and "pair-done" in output,
+                "logical breakpoint missed second module definition", output)
+
+    def test_bp_command_validation_atomic():
+        code, output = harness.run(loop, ["break tick", 'commands 1 printf "kept\\n"',
+            "commands 1 delete 1", "c"])
+        require(code == 1 and "kept\n" in output and "Hit breakpoint" in output,
+                "invalid command list replaced previous commands", output)
+
+    def test_bp_disabled_memory_view():
+        # A disabled site's saved byte must not overwrite a later memory write.
+        program = harness.programs["bp_loop_nopie"]
+        nm = subprocess.check_output(["nm", program], text=True)
+        address = int(re.search(r"^([0-9a-f]+) \w tick$", nm, re.M)[1], 16)
+        code, output = harness.run(program, ["break *0x%x" % address, "disable 1",
+            "memory write 0x%x 0x9090909090909090" % address, "memory read 0x%x" % address])
+        require(code == 0 and "0x9090909090909090" in output,
+                "disabled breakpoint masked memory edits", output)
+
+    def test_bp_watch_hidden_step():
+        program = harness.programs["bp_store"]
+        nm = subprocess.check_output(["nm", program], text=True)
+        address = int(re.search(r"^([0-9a-f]+) \w watched$", nm, re.M)[1], 16)
+        for step in ("c", "si"):
+            code, output = harness.run(program, ["break store_once", "watch 0x%x 4" % address,
+                "c", step, "info b", "c"])
+            require(code == 0 and "Hit watchpoint 2" in output and "hits=1" in output and "store=7" in output,
+                    "watchpoint lost during " + step + " over INT3", output)
+
+    def test_bp_command_literal():
+        code, output = harness.run(loop, ["break tick",
+            'commands 1 silent; printf "a  b; 100%\\n"; continue', "c"])
+        require(code == 0 and output.count("a  b; 100%\n") == 4,
+                "inline printf changed literal whitespace or semicolon", output)
+
+    def test_bp_memory_write_preserves_site():
+        program = harness.programs["bp_store"]
+        nm = subprocess.check_output(["nm", program], text=True)
+        address = int(re.search(r"^([0-9a-f]+) \w store_once$", nm, re.M)[1], 16)
+        # Do not resume the edited instructions: stop at the retained INT3,
+        # then verify reads and deletion both expose the newly saved bytes.
+        code, output = harness.run(program, ["break *0x%x" % address,
+            "memory write 0x%x 0x9090909090909090" % address, "c",
+            "memory read 0x%x" % address, "delete 1", "memory read 0x%x" % address])
+        require(code == 0 and "Hit breakpoint" in output and output.count("0x9090909090909090") == 2,
+                "memory write removed active INT3", output)
+
+    def test_bp_watch_source_step():
+        program = harness.programs["bp_line"]
+        nm = subprocess.check_output(["nm", program], text=True)
+        address = int(re.search(r"^([0-9a-f]+) \w watched$", nm, re.M)[1], 16)
+        code, output = harness.run(program, ["break %s:3" % harness.sources["bp_line"],
+            "watch 0x%x 4" % address, "c", "s", "x/1wd 0x%x" % address])
+        require(code == 0 and output.count("Hit watchpoint 2") == 1 and
+                re.search(r"0x[0-9a-f]+:\s+1\b", output),
+                "source step resumed past first watchpoint on the same line", output)
+
+    def test_bp_unterminated_commands():
+        for commands, stdin in [([], 'break tick\ncommands 1\nsilent\n'),
+                                 (["break tick", "commands 1", "silent"], None)]:
+            code, output = harness.run(loop, commands, stdin=stdin)
+            require(code == 1 and "unterminated" in output,
+                    "unterminated command list silently accepted", output)
+
+    def test_bp_signal_fault_instruction():
+        code, output = harness.run(harness.programs["bp_fault"], ["break fault", "c", "c", "signal 11"])
+        require(code == 0 and output.count("Program stopped by Segmentation fault") == 1 and
+                "terminated by signal 11" in output,
+                "signal delivery reexecuted faulting breakpoint instruction", output)
+
+    def test_bp_condition_operators():
+        for expression, value in [("$rdi!=1", 2), ("$rdi > 2", 3), ("$rdi>=3", 3),
+                                  ("$rdi<2", 1), ("$rdi <= 2", 1)]:
+            code, output = harness.run(loop, ["break tick", "condition 1 " + expression,
+                                             "c", "register read rdi"])
+            require(code == 0 and ("0x%x\n" % value) in output,
+                    "incorrect register comparison: " + expression, output)
+
+    def test_bp_awatch_read():
+        program = harness.programs["bp_loop_nopie"]
+        nm = subprocess.check_output(["nm", program], text=True)
+        address = int(re.search(r"^([0-9a-f]+) \w watched$", nm, re.M)[1], 16)
+        source = harness.sources["bp_loop_nopie"]
+        line = next(i for i, text in enumerate(SOURCES["bp_loop"].splitlines(), 1)
+                    if 'std::printf' in text)
+        code, output = harness.run(program, ["break %s:%d" % (source, line), "c",
+            "awatch 0x%x 4" % address, "c", "info b", "delete 2", "c"])
+        require(code == 0 and "Hit watchpoint 2" in output and "done=4" in output,
+                "access watchpoint did not catch read", output)
+
+    def test_bp_management():
+        code, output = harness.run(loop, ["break tick", "disable 1", "info b", "enable 1",
+                                         "ignore 1 2", "c", "register read rdi", "info b",
+                                         "delete 1", "c"])
+        require(code == 0, "breakpoint management failed", output)
+        require("0x3\n" in output, "ignore did not skip the first two calls", output)
+        require(output.count("Hit breakpoint at address") == 1, "unexpected breakpoint stops", output)
+        require("hits=3" in output and "done=4" in output, "hit count or deletion failed", output)
+
+    def test_bp_disabled():
+        code, output = harness.run(loop, ["break tick", "disable 1", "c"])
+        require(code == 0 and "done=4" in output, "disabled breakpoint changed execution", output)
+        require("Hit breakpoint" not in output, "disabled breakpoint fired", output)
+
+    def test_bp_condition():
+        code, output = harness.run(loop, ["break tick", "condition 1 $rdi == 3", "c",
+                                         "register read rdi", "info b", "condition 1", "c",
+                                         "register read rdi"])
+        require(code == 0, "conditional breakpoint failed", output)
+        require("0x3\n" in output and "0x4\n" in output and "hits=3" in output,
+                "condition or clearing condition failed", output)
+
+    def test_bp_commands():
+        code, output = harness.run(loop, ["break tick",
+            'commands 1 silent; printf "tick\\n"; continue', "c"])
+        require(code == 0 and output.count("tick\n") == 4 and "done=4" in output,
+                "automatic command list failed", output)
+        require("Hit breakpoint" not in output, "silent command did not suppress hit", output)
+
+    def test_bp_multiline_commands():
+        code, output = harness.run(loop, stdin='break tick\ncommands 1\nsilent\nprintf "multi\\n"\ncontinue\nend\nc\n')
+        require(code == 0 and output.count("multi\n") == 4 and "done=4" in output,
+                "multiline command list failed", output)
+
+    def test_bp_pending_disabled_deleted():
+        code, output = harness.run(hello, ["break printf", "disable 1", "c"])
+        require(code == 0 and "hello 3" in output and "Hit breakpoint" not in output,
+                "disabled pending breakpoint fired", output)
+        code, output = harness.run(hello, ["break printf", "delete 1", "info b", "c"])
+        require(code == 0 and "No breakpoints" in output and "hello 3" in output,
+                "pending deletion failed", output)
+
+    def test_bp_duplicate_ids():
+        code, output = harness.run(loop, ["break tick", "break tick", "info b", "delete 1", "c"])
+        require(code == 0 and "done=4" in output and "Hit breakpoint" not in output,
+                "duplicate breakpoint corrupted saved instruction", output)
+        require("already set" in output, "duplicate was not recognized", output)
+
+    def test_bp_invalid():
+        for command in ["delete 99", "enable -1", "disable", "ignore 1 -1",
+                        "condition 1 $bogus == 3", "condition 1 $rdi = 3",
+                        'commands 1 delete 1', "watch 0 3", "watch 3 4"]:
+            code, output = harness.run(loop, ["break tick", command])
+            require(code == 1 and ("error:" in output or "usage:" in output),
+                    "invalid management command accepted: " + command, output)
+
+    def test_bp_watch_write():
+        # Resolve the static address independently using nm; assert the actual
+        # write changed memory and that execution can continue past the trap.
+        program = harness.programs["bp_loop_nopie"]
+        nm = subprocess.check_output(["nm", program], text=True)
+        address = int(re.search(r"^([0-9a-f]+) \w watched$", nm, re.M)[1], 16)
+        code, output = harness.run(program, ["watch 0x%x 4" % address, "c",
+            "x/1wd 0x%x" % address, "info b", "delete 1", "c"])
+        require(code == 0 and "Hit watchpoint 1" in output and "hits=1" in output,
+                "hardware write watchpoint did not stop", output)
+        require(re.search(r"0x[0-9a-f]+:\s+1\b", output) and "done=4" in output,
+                "watchpoint stopped before write or failed to clean up", output)
+
+    def test_bp_internal_shared():
+        source = harness.sources["nested"]
+        code, output = harness.run(nested, ["break c", "c", "break %s:7" % source,
+                                           "disable 2", "finish", "info b", "c"])
+        require(code == 0 and "return z;" in output, "finish lost shared disabled breakpoint", output)
+        require(output.count("Hit breakpoint at address") == 1,
+                "internal breakpoint was reported as a user breakpoint", output)
+        require("internal" not in output, "internal breakpoint leaked into info", output)
+
+    def dwarf5_session(program):
+        code, output = harness.run(program, ["break c", "c", "next", "vars", "bt", "finish", "c"])
+        require(code == 0, "DWARF5 session failed", output)
+        require("y @" in output and "0xe" in output, "DWARF5 local value wrong", output)
+        require(re.search(r"frame #0: 0x[0-9a-f]+ in c", output), "DWARF5 frame missing", output)
+        require("return z;" in output, "DWARF5 finish source missing", output)
+
+    def test_dwarf5_session():
+        dwarf5_session(harness.programs["nested_dwarf5"])
+
+    def test_dwarf_default_session():
+        dwarf5_session(harness.programs["nested_default"])
+
+    def test_dwarf5_nopie_session():
+        dwarf5_session(harness.programs["nested_dwarf5_nopie"])
+
+    def test_dwarf5_debuglink():
+        dwarf5_session(harness.programs["nested_separate"])
+
+    def test_dwarf5_source_break():
+        program = harness.programs["nested_dwarf5"]
+        source = harness.sources["nested_dwarf5"]
+        code, output = harness.run(program, ["break %s:2" % source, "c", "s", "vars", "frames"])
+        require(code == 0 and "y @" in output and "0xe" in output,
+                "DWARF5 source breakpoint or step/frames failed", output)
+
+    def test_dwarf5_shared_source():
+        code, output = harness.run(harness.programs["bp_dlopen"], ["break plugin_tick", "c",
+            "n", "vars", "n", "vars", "finish", "disable 1", "c"],
+            program_args=[harness.programs["dw5_plugin.so"]])
+        require(code == 0 and "value @" in output and "0x29" in output and "0x2a" in output,
+                "shared-library DWARF5 source/locals/next failed", output)
+        require("dlopen-done" in output, "did not finish shared-library session", output)
+
+    def test_dwarf5_source_views():
+        code, output = harness.run(harness.programs["nested_dwarf5"], ["break c", "c",
+            "info sharedlibrary", "info line", "list"])
+        require(code == 0 and "nested_dwarf5.cpp" in output and "libc.so" in output,
+                "module/source inspection commands failed", output)
+        require("int y = x * 2;" in output, "list did not show source", output)
+
+    def test_dwarf5_values():
+        code, output = harness.run(harness.programs["dw5_values"], [
+            "break %s:5" % harness.sources["dw5_values"], "c", "vars"])
+        require(code == 0 and re.search(r"counter @ 0x[0-9a-f]+ = 0x4d", output),
+                "PIE static variable address/value wrong", output)
+        require(re.search(r"p @ .*\(8 bytes\)", output), "pointer size followed pointee type", output)
+        require(re.search(r"value @ 0x[0-9a-f]+ = 0x4d", output), "DWARF5 scalar read wrong", output)
+
+    def test_dwarf5_register_frame_base():
+        code, output = harness.run(harness.programs["dw5_framebase"], [
+            "break %s:3" % harness.sources["dw5_framebase"], "c", "vars"])
+        require(code == 0 and re.search(r"value @ 0x[0-9a-f]+ = 0x4d", output),
+                "register-based frame base produced wrong local value", output)
+
+    def test_dwarf5_recursive_frame_base():
+        program = harness.programs["dw5_recursive"]
+        instructions = subprocess.check_output(["objdump", "-d", program], text=True).splitlines()
+        call = next(i for i, line in enumerate(instructions) if re.search(r"\bcall\b.*<_Z7recursei>", line))
+        address = re.match(r"\s*([0-9a-f]+):", instructions[call + 1])[1]
+        code, output = harness.run(program, ["break *0x" + address, "c", "frames"])
+        values = re.findall(r"locals:.*?value @ (0x[0-9a-f]+)", output)
+        require(code == 0 and len(values) >= 2 and values[0] != values[1],
+                "recursive frames with identical PC reused active rbp", output)
+
+    tests = [
+        ("dwarf5_session", test_dwarf5_session),
+        ("dwarf_default_session", test_dwarf_default_session),
+        ("dwarf5_nopie_session", test_dwarf5_nopie_session),
+        ("dwarf5_debuglink", test_dwarf5_debuglink),
+        ("dwarf5_source_break", test_dwarf5_source_break),
+        ("dwarf5_shared_source", test_dwarf5_shared_source),
+        ("dwarf5_source_views", test_dwarf5_source_views),
+        ("dwarf5_values", test_dwarf5_values),
+        ("dwarf5_register_frame_base", test_dwarf5_register_frame_base),
+        ("dwarf5_recursive_frame_base", test_dwarf5_recursive_frame_base),
+        ("bp_signal_fault_instruction", test_bp_signal_fault_instruction),
+        ("bp_watch_source_step", test_bp_watch_source_step),
+        ("bp_unterminated_commands", test_bp_unterminated_commands),
+        ("bp_condition_operators", test_bp_condition_operators),
+        ("bp_awatch_read", test_bp_awatch_read),
+        ("bp_watch_hidden_step", test_bp_watch_hidden_step),
+        ("bp_command_literal", test_bp_command_literal),
+        ("bp_memory_write_preserves_site", test_bp_memory_write_preserves_site),
+        ("bp_resolved_dlopen_reload", test_bp_resolved_dlopen_reload),
+        ("bp_multiple_module_locations", test_bp_multiple_module_locations),
+        ("bp_dlopen_reload", test_bp_dlopen_reload),
+        ("bp_watch_slots", test_bp_watch_slots),
+        ("bp_command_validation_atomic", test_bp_command_validation_atomic),
+        ("bp_disabled_memory_view", test_bp_disabled_memory_view),
+        ("bp_pending_libc", test_bp_pending_libc),
+        ("bp_management", test_bp_management),
+        ("bp_disabled", test_bp_disabled),
+        ("bp_condition", test_bp_condition),
+        ("bp_commands", test_bp_commands),
+        ("bp_multiline_commands", test_bp_multiline_commands),
+        ("bp_pending_disabled_deleted", test_bp_pending_disabled_deleted),
+        ("bp_duplicate_ids", test_bp_duplicate_ids),
+        ("bp_invalid", test_bp_invalid),
+        ("bp_watch_write", test_bp_watch_write),
+        ("bp_internal_shared", test_bp_internal_shared),
+        ("help", test_help),
+        ("version", test_version),
+        ("no_program", test_no_program),
+        ("basic_break", test_basic_break),
+        ("empty_input", test_empty_input_does_not_crash),
+        ("duplicate_breakpoint", test_duplicate_breakpoint),
+        ("invalid_line_number", test_invalid_line_number),
+        ("unknown_register", test_unknown_register),
+        ("invalid_memory_read", test_invalid_memory_read),
+        ("invalid_breakpoint_address", test_invalid_breakpoint_address),
+        ("exit_handling", test_exit_handling),
+        ("dwarf5_graceful", test_dwarf5_graceful),
+        ("non_pie_base", test_non_pie_base),
+        ("no_debug_symbols", test_no_debug_symbols),
+        ("backtrace_alias", test_backtrace_alias),
+        ("variables_alias", test_variables_alias),
+        ("source_line_breakpoint", test_source_line_breakpoint),
+        ("source_line_suffix", test_source_line_suffix),
+        ("decimal_address_breakpoint", test_decimal_address_breakpoint),
+        ("star_address_breakpoint", test_star_address_breakpoint),
+        ("target_arguments", test_target_arguments),
+        ("attach_detach", test_attach_detach),
+        ("signal_delivery", test_signal_delivery),
+        ("examine_memory", test_examine_memory),
+        ("examine_string", test_examine_string),
+        ("search_memory", test_search_memory),
+        ("got_and_plt", test_got_and_plt),
+        ("checksec", test_checksec),
+        ("disassembly_formats", test_disassembly_formats),
+        ("nearpc", test_nearpc),
+        ("disassemble_symbol", test_disassemble_symbol),
+        ("libc_symbol_lookup", test_libc_symbol_lookup),
+        ("libc_breakpoint_and_backtrace", test_libc_breakpoint_and_backtrace),
+        ("segfault_reporting", test_segfault_reporting),
+        ("finish", test_finish),
+        ("quit_command", test_quit_command),
+        ("batch_stdin", test_batch_stdin),
+        ("unknown_command", test_unknown_command),
+        ("help_command", test_help_command),
+        ("missing_program", test_missing_program),
+    ]
+
+    failures = 0
+    ran = 0
+    for name, test in tests:
+        if args.filter and args.filter not in name:
+            continue
+        ran += 1
+        try:
+            test()
+            print("[PASS] %s" % name)
+        except AssertionError as error:
+            failures += 1
+            print("[FAIL] %s: %s" % (name, error))
+        except Exception as error:  # noqa: BLE001 - report unexpected failures
+            failures += 1
+            print("[FAIL] %s: unexpected error: %s" % (name, error))
+
+    print("\n%d test(s) run, %d failure(s)" % (ran, failures))
+    if not args.keep:
+        shutil.rmtree(workdir, ignore_errors=True)
+    else:
+        print("fixtures kept in %s" % workdir)
+
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

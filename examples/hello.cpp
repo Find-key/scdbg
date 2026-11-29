@@ -1,6 +1,6 @@
-#include <iostream>
+#include <cstdio>
 
 int main() {
-    std::cerr << "Hello, World!\n";
+    std::printf("Hello, World!\n");
     return 0;
 }

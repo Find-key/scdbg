@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
 
-project (MiniDbg)
+project(MiniDbg)
 
 set(CMAKE_CXX_STANDARD 14)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -10,47 +10,145 @@ if(NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE Debug)
 endif()
 
-  add_executable(mydbg
-       src/main.cpp
-       src/breakpoint.cpp
-       src/debugger.cpp
-       src/registers.cpp
-       src/utils.cpp
-       src/vmmap.cpp
-       src/symbol.cpp
-       src/dwarf_util.cpp
-       src/variables.cpp
-       src/stack.cpp
-   )
+include(CTest)
+
+option(MINIDBG_SANITIZE "Build with AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
+
+add_executable(mydbg
+    src/main.cpp
+    src/breakpoint.cpp
+    src/cli.cpp
+    src/debugger.cpp
+    src/debug_info.cpp
+    src/disasm.cpp
+    src/maps.cpp
+    src/module.cpp
+    src/pwn.cpp
+    src/registers.cpp
+    src/target.cpp
+    src/utils.cpp
+    src/vmmap.cpp
+    src/symbol.cpp
+    src/dwarf_util.cpp
+    src/variables.cpp
+    src/stack.cpp
+)
 
 target_include_directories(mydbg PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
 
+# libelfin 的头文件会触发一些 -Wextra 警告，因此这里只对自己的代码开启
+# 警告，但暂不启用 -Werror。
+target_compile_options(mydbg PRIVATE -Wall -Wextra)
+
+if(MINIDBG_SANITIZE)
+    target_compile_options(mydbg PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(mydbg PRIVATE -fsanitize=address,undefined)
+endif()
+
 add_executable(hello
     examples/hello.cpp
 )
-target_compile_options(hello PRIVATE -g -O0 -gdwarf-4)
+# Keep a real printf call for the documented pending-libc breakpoint example.
+# GCC otherwise folds printf("literal\\n") to puts even at -O0.
+target_compile_options(hello PRIVATE -g -O0 -fno-builtin-printf)
 
 add_executable(stacktest
     examples/stacktest.cpp
 )
-target_compile_options(stacktest PRIVATE -g -O0 -gdwarf-4)
-
+target_compile_options(stacktest PRIVATE -g -O0)
 
 add_library(linenoise STATIC ext/linenoise/linenoise.c)
 target_include_directories(linenoise PUBLIC ext/linenoise)
 target_compile_options(linenoise PRIVATE -w)
 target_link_libraries(mydbg PRIVATE linenoise)
 
-
-add_custom_target(libelfin COMMAND make WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/ext/libelfin)
-target_include_directories(mydbg PRIVATE
+# Keep only libelfin's ELF reader; DWARF is handled by the system libdw backend.
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(LIBDW REQUIRED IMPORTED_TARGET libdw)
+add_custom_target(libelfin COMMAND make -C elf WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/ext/libelfin)
+target_include_directories(mydbg SYSTEM PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/ext/libelfin
     ${CMAKE_CURRENT_SOURCE_DIR}/ext/libelfin/elf
-    ${CMAKE_CURRENT_SOURCE_DIR}/ext/libelfin/dwarf
 )
 target_link_libraries(mydbg PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/ext/libelfin/elf/libelf++.so
-    ${CMAKE_CURRENT_SOURCE_DIR}/ext/libelfin/dwarf/libdwarf++.so)
+    PkgConfig::LIBDW)
 add_dependencies(mydbg libelfin)
+
+option(MINIDBG_WITH_CAPSTONE "Build with Capstone disassembly" ON)
+set(MINIDBG_CAPSTONE_ENABLED OFF)
+option(MINIDBG_FETCH_CAPSTONE "Fetch Capstone when no system library is found" ON)
+
+if(MINIDBG_WITH_CAPSTONE)
+    find_path(CAPSTONE_INCLUDE_DIR capstone/capstone.h)
+    find_library(CAPSTONE_LIBRARY NAMES capstone)
+
+    if(CAPSTONE_INCLUDE_DIR AND CAPSTONE_LIBRARY)
+        message(STATUS "Using system Capstone: ${CAPSTONE_LIBRARY}")
+        target_include_directories(mydbg SYSTEM PRIVATE ${CAPSTONE_INCLUDE_DIR})
+        target_link_libraries(mydbg PRIVATE ${CAPSTONE_LIBRARY})
+        target_compile_definitions(mydbg PRIVATE MINIDBG_HAVE_CAPSTONE=1)
+        set(MINIDBG_CAPSTONE_ENABLED ON)
+    elseif(MINIDBG_FETCH_CAPSTONE)
+        message(STATUS "Capstone not found; fetching pinned capstone 5.0.3")
+        include(FetchContent)
+        set(CAPSTONE_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+        set(CAPSTONE_BUILD_CSTOOL OFF CACHE BOOL "" FORCE)
+        FetchContent_Declare(capstone
+            GIT_REPOSITORY https://github.com/capstone-engine/capstone.git
+            GIT_TAG 5.0.3
+        )
+        FetchContent_MakeAvailable(capstone)
+        target_link_libraries(mydbg PRIVATE capstone)
+        target_compile_definitions(mydbg PRIVATE MINIDBG_HAVE_CAPSTONE=1)
+        set(MINIDBG_CAPSTONE_ENABLED ON)
+    else()
+        message(WARNING "Capstone not found; building with raw-byte disassembly fallback")
+    endif()
+endif()
+
+if(BUILD_TESTING)
+    add_executable(minidbg_unit_tests
+        tests/unit/test_utils.cpp
+        src/cli.cpp
+        src/dwarf_util.cpp
+        src/utils.cpp
+    )
+    target_include_directories(minidbg_unit_tests PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+    )
+    target_compile_options(minidbg_unit_tests PRIVATE -Wall -Wextra)
+    if(MINIDBG_SANITIZE)
+        target_compile_options(minidbg_unit_tests PRIVATE
+            -fsanitize=address,undefined -fno-omit-frame-pointer)
+        target_link_options(minidbg_unit_tests PRIVATE -fsanitize=address,undefined)
+    endif()
+
+    add_test(NAME unit COMMAND minidbg_unit_tests)
+    set_tests_properties(unit PROPERTIES ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0")
+
+    find_package(Python3 COMPONENTS Interpreter)
+    if(Python3_Interpreter_FOUND)
+        if(MINIDBG_CAPSTONE_ENABLED)
+            set(INTEGRATION_DISASM_ARG --require-disasm)
+        else()
+            set(INTEGRATION_DISASM_ARG)
+        endif()
+        add_test(NAME integration
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/run_tests.py
+                    --mydbg $<TARGET_FILE:mydbg>
+                    --cxx ${CMAKE_CXX_COMPILER}
+                    ${INTEGRATION_DISASM_ARG})
+        set_tests_properties(integration PROPERTIES TIMEOUT 600 ENVIRONMENT "DEBUGINFOD_URLS=")
+
+        add_test(NAME ctrl_c
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/ctrl_c.py
+                    --mydbg $<TARGET_FILE:mydbg>
+                    --cxx ${CMAKE_CXX_COMPILER})
+        set_tests_properties(ctrl_c PROPERTIES TIMEOUT 60 ENVIRONMENT "DEBUGINFOD_URLS=")
+    else()
+        message(STATUS "Python3 not found; integration tests disabled")
+    endif()
+endif()

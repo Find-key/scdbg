@@ -1,4 +1,5 @@
 build/
+build-*/
 cmake-build-*/
 
 .idea/
@@ -9,3 +10,6 @@ compile_commands.json
 
 mydbg
 hello
+
+__pycache__/
+*.py[cod]

@@ -1,9 +1,9 @@
 #include "registers.hpp"
 
+#include "target.hpp"
+
 #include <algorithm>
 #include <stdexcept>
-#include <sys/ptrace.h>
-#include <sys/user.h>
 
 namespace minidbg {
     const std::array<reg_descriptor, n_registers> g_register_descriptors{{
@@ -36,29 +36,19 @@ namespace minidbg {
         {reg::gs, 55, "gs"},
     }};
 
-    uint64_t get_register_value(pid_t pid, reg r) {
-        user_regs_struct regs;
-        ptrace(PTRACE_GETREGS, pid, nullptr, &regs);
-
-        auto it = std::find_if(begin(g_register_descriptors), end(g_register_descriptors),
-                               [r](auto &&rd) { return rd.r == r; });
-
-        return *(reinterpret_cast<uint64_t *>(&regs) + (it - begin(g_register_descriptors)));
+    uint64_t get_register_value(target &t, reg r) {
+        std::uint64_t value = 0;
+        if (!t.read_register(r, value)) {
+            return 0;
+        }
+        return value;
     }
 
-    // read all regs, modify one, write back all.
-    void set_register_value(pid_t pid, reg r, uint64_t value) {
-        user_regs_struct regs;
-        ptrace(PTRACE_GETREGS, pid, nullptr, &regs);
-
-        auto it = std::find_if(begin(g_register_descriptors), end(g_register_descriptors),
-                               [r](auto &&rd) { return rd.r == r; });
-
-        *(reinterpret_cast<uint64_t *>(&regs) + (it - begin(g_register_descriptors))) = value;
-        ptrace(PTRACE_SETREGS, pid, nullptr, &regs);
+    bool set_register_value(target &t, reg r, uint64_t value) {
+        return t.write_register(r, value);
     }
 
-    uint64_t get_register_value_from_dwarf_register(pid_t pid, unsigned regnum) {
+    uint64_t get_register_value_from_dwarf_register(target &t, unsigned regnum) {
         auto it =
             std::find_if(begin(g_register_descriptors), end(g_register_descriptors),
                          [regnum](auto &&rd) { return rd.dwarf_r == static_cast<int>(regnum); });
@@ -67,22 +57,25 @@ namespace minidbg {
             throw std::out_of_range{"Unknown dwarf register"};
         }
 
-        return get_register_value(pid, it->r);
+        return get_register_value(t, it->r);
     }
 
     std::string get_register_name(reg r) {
-        {
-            auto it = std::find_if(begin(g_register_descriptors), end(g_register_descriptors),
-                                   [r](auto &&rd) { return rd.r == r; });
-            return it->name;
+        auto it = std::find_if(begin(g_register_descriptors), end(g_register_descriptors),
+                               [r](auto &&rd) { return rd.r == r; });
+        if (it == end(g_register_descriptors)) {
+            return "?";
         }
+        return it->name;
     }
 
-    reg get_register_from_name(const std::string &name) {
+    bool find_register(const std::string &name, reg &out) {
         auto it = std::find_if(begin(g_register_descriptors), end(g_register_descriptors),
                                [name](auto &&rd) { return rd.name == name; });
-
-        return it->r;
+        if (it == end(g_register_descriptors)) {
+            return false;
+        }
+        out = it->r;
+        return true;
     }
-
 } // namespace minidbg

@@ -10,9 +10,11 @@ namespace minidbg {
     enum class symbol_type { notype, object, func, section, file };
 
     struct symbol {
-        symbol_type type;
+        symbol_type type{symbol_type::notype};
         std::string name;
-        std::uintptr_t addr;
+        std::uintptr_t addr{0}; // 运行时地址
+        std::uint64_t size{0};
+        std::string module;     // 模块 basename（主程序 / libc.so.6 / ld-linux...）
     };
 
     std::string to_string(symbol_type st);

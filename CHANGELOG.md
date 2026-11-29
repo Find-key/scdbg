@@ -1,0 +1,106 @@
+# Changelog
+
+本项目的重要变更都记录在这里。格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
+
+> 版本说明：仓库目前还没有打 tag。`[Unreleased]` 对应 2026-11-29 的工作区状态（Phase 0–2B 重构、Phase 3 断点管理器）；`0.1.0` 是 2026-08 的初始可用版本。
+
+## [Unreleased] — 2026-11-29
+
+### Added
+
+- **Phase 2B**：libdw/libdwfl `debug_info` 后端、DWARF2–5、共享库源码/变量、独立 debuglink/build-id 查找；公共查询数据不含第三方 DWARF 类型。新增 10 个集成用例，总计 75 个。
+- `info sharedlibrary`、`info line [address]`、`list [address]` 源码与模块查询；C++ 符号解码。
+
+- **断点管理器（Phase 3）**：用户编号、共享物理位置、pending 符号、loader rendezvous、动态库卸载/重载、多模块同名位置、`info breakpoints` / `delete` / `disable` / `enable` / `ignore` / `condition` / `commands`；`next` / `finish` 使用内部断点。
+- **硬件 watchpoint**：`watch`（写）/ `awatch`（读写），对齐的 1/2/4/8 字节，DR0–DR3，支持条件、计数与命令列表。
+- **断点回归**：新增 25 个集成用例；连同原有 40 个与 DWARF5 的 10 个，总计 75 个。
+
+- **批处理模式**：`--batch`、`-ex/--command`、`--args`、`--`、`--help`、`--version`；支持把参数透传给被调试程序；退出码 0/1/2。
+- **target / stop_event 抽象**：`ptrace` 收敛到 `ptrace_target`；`stop_event` 统一表示 trap / step / signal / exited / signalled；寄存器改用 `PTRACE_GETREGSET`。
+- **进程附加**：`--attach PID` / `-p PID`，`detach` 命令；分离前会移除断点，附加目标在调试器退出时自动 detach。
+- **信号投递**：`signal <n>`，把指定信号交给 inferior 后继续执行。
+- **pwn 视图**：
+  - `x/<count><size><format> <addr>`，支持 `$reg±offset`、`b/h/w/g`、`x/d/u/o/t/c/s/i`
+  - `search <value or "string">`（`find`）
+  - `got` / `plt`（`.rela.plt` + `.dynsym`）
+  - `checksec`（PIE / NX / RELRO / Canary / Fortify）
+- **Capstone 反汇编**：`nearpc`、`disassemble`、`x/i`，带源码行、`<func+off>` 和当前指令标记；无 Capstone 时降级为原始字节。
+- **模块表 / address_space**：主程序 + libc + ld.so + 其他共享库；每个模块独立 load bias；跨模块 `symbol` / `break <func>` / `bt` / `stack` 符号化。
+- **测试体系**：
+  - 单元测试（CLI / 字符串 / LEB128）
+  - 75 个集成用例（PIE / 非 PIE / DWARF4 / DWARF5 / 无调试信息 / 崩溃 / 参数 / attach / 信号 / x / search / GOT / PLT / checksec / 反汇编 / libc 符号 / 断点管理器）
+  - `ctrl_c` pty 测试
+  - CTest / GitHub Actions / `MINIDBG_SANITIZE` ASan+UBSan 选项
+- **文档**：`docs/REFACTOR.md`、`docs/TESTING.md`、`docs/DEPENDENCIES.md`。
+
+### Changed
+
+- libelfin 仅保留 ELF reader，不再编译或链接旧 DWARF reader；系统 libdw 作为必需依赖，CI 安装 libdw-dev/libelf-dev/pkg-config。示例使用编译器默认 DWARF 版本。
+
+- `symbol` 输出改为**运行时地址 + 所属模块**（例如 `printf func 0x... libc.so.6`）。
+- `bt` / `stack` 的代码指针可以显示 libc 符号（如 `_IO_printf`、`puts`、`__libc_start_main`）。
+- `x/i` 从“打印 8 字节机器码”改为真正的逐条反汇编。
+- 主程序改由 `execv` 拉起，支持目标参数。
+- 断点地址支持十进制、`0x` 十六进制和 `break *0x...`。
+- 行号断点在循环条件等“一行多个行表项”的情况下只取第一个位置。
+- 内存读取会覆盖断点处被 `INT3` 替换的原始字节，`x` / `nearpc` 不会把 `0xcc` 当作代码显示出来。
+- CMake 默认优先系统 Capstone，找不到时 FetchContent 固定 `5.0.3`；可关闭。
+- **性能**：`debug_info` 改为按需解析；`bt` / `stack` 对尚未加载 DWARF 的共享库优先使用 ELF 符号；`find_line` 改为二分；`next` 的内部断点批量建立。hello 启动约 0.09s，普通 75 用例约 14s，ASan 约 45s。
+
+### Fixed
+
+- 活动软件断点处内存写入保留 INT3，并在删除时恢复新指令；禁用断点不覆盖内存视图。
+- SINGLESTEP 同时命中硬件 watchpoint 时检查 DR6；隐藏单步与源码步进不会吞掉已接受的 watchpoint / 信号停止。
+- 仅回退自有 INT3 的 RIP；故障指令后的 `signal` 能按请求投递信号。
+- Ctrl-C pty 测试设置窗口尺寸，使用回车并等待执行输出，避免行编辑重绘造成假成功。
+- hello 示例保留真正的 printf 调用，避免编译器折叠成 puts 使 pending 验收命令无法命中；忽略 build-* 测试构建目录。
+
+- 空输入导致 `args[0]` 越界。
+- 同一地址重复下断点会保存 `0xcc` 并在命中后死循环。
+- 程序退出后仍用未初始化的 `siginfo` 报垃圾信号、读取旧寄存器。
+- `ptrace` 失败被吞：`memory read` 不再返回 `0xffffffffffffffff`，非法断点地址不再假装成功。
+- DWARF5 目标直接 `terminate`；现在启动时检测版本，关闭源码视图但保留 ELF 符号断点/回溯。
+- 非 PIE 的 `m_load_address` 未初始化。
+- `break foo:abc`、未知寄存器等非法输入触发未捕获异常 / UB。
+- `next` 停在 `end_sequence` / 无源码地址；行号查找在函数结尾 `}` 行失败。
+- `register dump` 格式挤在一起；`print_source` 多空行/少一行。
+- Ctrl-C 杀掉调试器自身；现在提示符处取消当前行，目标运行时停下并回到提示符。
+- `bt` / `symbol` 打印未重定位地址；现在统一为运行时地址。
+- `libelfin` 的 `git describe` 在 vendored 源码上打印 `fatal`；改为空版本回退。
+
+### Dependencies
+
+- **新增** Capstone 4.x/5.x（BSD-3），系统库优先，FetchContent 固定 5.0.3，CI 安装 `libcapstone-dev`。
+- **保留** libelfin（MIT）和 linenoise（BSD-2）；libelfin 计划在 Phase 2B 由 libdw / libdwarf 替换。
+- 依赖策略、许可证与构建开关见 `docs/DEPENDENCIES.md`。
+
+### Known limitations
+
+- pending 符号依赖加载器 `_dl_debug_state`；不可用时仅在后续停止解析。条件限寄存器的无符号比较，命令列表限 silent / 字面文本 printf / continue。
+- libc 通常没有 DWARF：`bt` 能显示导出符号，但隐藏帧仍是裸地址。
+- `step` / `next` / `variables` / `frames` 仍以主程序 DWARF 为主。
+- 栈展开仍依赖 rbp 链，`-O2` / 无帧指针不可靠。
+- CFI、多线程、heap / ROP / Python 脚本尚未实现。
+
+## [0.1.0] — 2026-08-29
+
+### Added
+
+- 基于 `ptrace` 的 x86-64 Linux 调试器骨架：`fork` + `execl` 拉起目标。
+- 软件断点（`INT3`），支持地址断点。
+- 寄存器读写（`register dump/read/write`）与内存读写（`memory read/write`）。
+- 源码级视图（DWARF 行号表）与 `step` / `stepi` / `next` / `finish`。
+- `vmmap`（解析 `/proc/<pid>/maps` 并高亮 PC）。
+- `symbol` 符号查找、`backtrace` 调用栈、`variables` 局部变量。
+- `stack` / `tele` / `frames`（pwndbg 风格内存视图与 rbp 链逐帧详情）。
+- linenoise 交互式 shell，命令前缀缩写。
+- 源码行 / 函数名断点（依赖 DWARF），`is_suffix` 路径匹配。
+- 随仓库提供 `ext/libelfin` 与 `ext/linenoise`，CMake 构建 `hello` / `stacktest` 示例。
+- README 初版：功能、构建、命令表、已知限制。
+
+### Known limitations (0.1.0)
+
+- 仅支持 DWARF ≤ 4（libelfin 限制）。
+- 单一模块，共享库符号不可用。
+- 栈展开依赖 rbp，`-O2` 不可靠。
+- 无批处理模式、无 attach、无测试。

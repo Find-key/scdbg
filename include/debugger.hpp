@@ -2,81 +2,77 @@
 #define MINIDBG_DEBUGGER_HPP
 
 #include "breakpoint.hpp"
+#include "module.hpp"
 #include "symbol.hpp"
+#include "target.hpp"
 
-#include <dwarf++.hh>
 #include <elf++.hh>
 
 #include <csignal>
-#include <fcntl.h>
-#include <iostream>
-#include <sys/types.h>
-#include <vector>
-
 #include <cstdint>
+#include <memory>
 #include <string>
+#include <sys/types.h>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 namespace minidbg {
     class debugger {
     public:
-        debugger(std::string prog_name, pid_t pid) : m_prog_name{std::move(prog_name)}, m_pid{pid} {
-            auto fd = open(m_prog_name.c_str(), O_RDONLY);
+        debugger(std::string prog_name, std::unique_ptr<target> t, bool attached = false);
+        ~debugger();
 
-            m_elf = elf::elf{elf::create_mmap_loader(fd)};
+        // 启动被调试进程（等待 exec stop 或 attach 的初始 stop）。
+        void start();
+        void run_interactive();
+        bool run_batch_stdin();
 
-            try {
-                m_dwarf = dwarf::dwarf{dwarf::elf::create_loader(m_elf)};
-                m_dwarf_ok = true;
-            } catch (const std::exception &e) {
-                std::cerr
-                    << "warning: Failed to parse DWARF debug information. (" << e.what()
-                    << "), Source view is disabled; address-level debugging still works normally.\n"
-                    << "          Hint: Recompile the debugged program with -gdwarf-4 to restore "
-                       "source view.\n";
-                m_dwarf_ok = false;
-            }
-        }
+        // 命令入口：execute_command 负责异常兜底，handle_command 只做分发。
+        bool execute_command(const std::string &line);
+        bool finish_command_input();
+        bool handle_command(const std::string &line);
 
-        void run();
-        void handle_command(const std::string &line);
         void continue_execution();
-        void set_breakpoint_at_address(std::uintptr_t addr, bool silent = false);
 
-        void set_breakpoint_at_function(const std::string &name);
-        void set_breakpoint_at_source_line(const std::string &file, unsigned line);
+        // 继续执行并把指定信号投递给 inferior。
+        void pass_signal(int signo);
 
-        void step_over_breakpoint();
+        bool set_breakpoint_at_address(std::uintptr_t addr, bool silent = false);
+        bool set_breakpoint_at_function(const std::string &name);
+        bool set_breakpoint_at_source_line(const std::string &file, unsigned line);
+
+        bool step_over_breakpoint();
 
         // Registers access
         void dump_registers();
 
         // Memory access
-        uint64_t read_memory(uint64_t address);
-        void write_memory(uint64_t address, uint64_t value);
+        std::uint64_t read_memory(std::uint64_t address);
+        bool try_read_memory(std::uint64_t address, std::uint64_t &value);
+        bool read_bytes(std::uint64_t address, void *buffer, std::size_t length);
+        void write_memory(std::uint64_t address, std::uint64_t value);
 
         // PC
-        uint64_t get_pc();
-        void set_pc(uint64_t pc);
+        std::uint64_t get_pc();
+        void set_pc(std::uint64_t pc);
 
         void wait_for_signal();
 
-        //
-        dwarf::die get_function_from_pc(uint64_t pc);
-
-        dwarf::line_table::iterator get_line_entry_from_pc(uint64_t pc);
+        // Source queries take and return runtime addresses, for every loaded module.
+        function_info get_function_from_pc(std::uint64_t runtime_pc);
+        source_line get_line_entry_from_pc(std::uint64_t runtime_pc);
+        std::vector<debug_variable> variables_at(std::uint64_t runtime_pc,
+                                                 std::uint64_t frame_base);
 
         void initialise_load_address();
-
-        uint64_t offset_load_address(uint64_t addr);
+        std::uint64_t offset_load_address(std::uint64_t addr) const;
+        std::uint64_t offset_dwarf_address(std::uint64_t addr) const;
 
         void print_source(const std::string &file_name, unsigned line,
                           unsigned n_lines_context = 2);
 
-        siginfo_t get_signal_info();
-
-        void handle_sigtrap(siginfo_t info);
+        void handle_sigtrap(const stop_event &event);
 
         void single_step_instruction();
         void single_step_instruction_with_breakpoint_check();
@@ -88,26 +84,62 @@ namespace minidbg {
 
         void print_backtrace();
 
-        uint64_t get_offset_pc();
-
-        uint64_t offset_dwarf_address(uint64_t addr);
+        std::uint64_t get_offset_pc();
 
         std::vector<symbol> lookup_symbol(const std::string &name);
 
+        // 把运行时地址符号化成 "name+offset"；DWARF 优先，ELF 符号兜底。
+        std::string symbolize(std::uint64_t runtime_addr);
+
+        target &get_target() { return *m_target; }
+        const elf::elf &elf_image() const { return m_elf; }
+        std::uint64_t load_address() const { return m_load_address; }
+        std::vector<memory_region> regions() const { return m_target->regions(); }
         pid_t get_pid() const { return m_pid; }
-        bool dwarf_ok() const { return m_dwarf_ok; }
+        bool dwarf_ok() const;
+        bool dwarf_ok_at(std::uint64_t runtime_pc) const;
+        bool is_exited() const { return m_exited || m_detached; }
+        bool is_attached() const { return m_attached; }
+        int exit_code() const { return m_exit_code; }
+        bool should_quit() const { return m_quit; }
 
     private:
+        void refresh_modules();
+        void terminate_inferior();
+        void clear_breakpoints();
+        std::vector<std::uintptr_t> function_addresses(const std::string &name);
+        void resolve_pending_breakpoints();
+        void ensure_loader_breakpoint();
+        void process_breakpoint_hits(const std::vector<int> &ids, std::uintptr_t pc, bool watch);
+        void resume_execution(signal_delivery delivery);
+
         std::string m_prog_name;
+        std::unique_ptr<target> m_target;
         pid_t m_pid;
 
-        std::unordered_map<std::uintptr_t, breakpoint> m_breakpoints;
+        breakpoint_manager m_breakpoints;
+        int m_loader_breakpoint{0};
+        bool m_auto_resume{false};
+        bool m_stepping_breakpoint{false};
+        bool m_interrupted_step{false};
+        int m_defining_commands{0};
+        std::vector<std::string> m_command_lines;
 
-        dwarf::dwarf m_dwarf;
+        std::shared_ptr<debug_info> m_debug;
         elf::elf m_elf;
-        bool m_dwarf_ok{false}; // Whether DWARF was parsed successfully.
+        address_space m_modules;
 
-        uint64_t m_load_address;
+        std::uint64_t m_load_address{0};
+
+        bool m_attached{false};
+        bool m_detached{false};
+        bool m_exited{false};
+        bool m_started{false};
+        int m_exit_code{0};
+        int m_term_signal{0};
+        bool m_quit{false};
+
+        stop_event m_last_stop;
     };
 } // namespace minidbg
 

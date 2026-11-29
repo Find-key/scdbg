@@ -1,11 +1,9 @@
 #include "variables.hpp"
 
 #include "debugger.hpp"
-#include "dwarf_util.hpp"
 #include "registers.hpp"
 
-#include <dwarf++.hh>
-
+#include <algorithm>
 #include <cstdint>
 #include <exception>
 #include <iostream>
@@ -14,178 +12,66 @@
 
 namespace minidbg {
     namespace {
-        //
-        size_t type_size_bytes(const dwarf::die &var) {
-            if (!var.has(dwarf::DW_AT::type))
-                return 8;
-            dwarf::die t = var[dwarf::DW_AT::type].as_reference();
-            int depth = 0;
-            while (t.valid() && depth++ < 12) {
-                if (t.tag == dwarf::DW_TAG::base_type) {
-                    if (t.has(dwarf::DW_AT::byte_size))
-                        return (size_t)t[dwarf::DW_AT::byte_size].as_uconstant();
-                    return 8;
+        void print_one_variable(debugger &dbg, const debug_variable &variable) {
+            std::cout << "  " << variable.name;
+            std::uint64_t value = variable.value;
+            const auto size = variable.size;
+            if (variable.kind == debug_variable::location::unavailable || size == 0) {
+                std::cout << " = <unavailable>\n";
+                return;
+            }
+            if (variable.kind == debug_variable::location::memory) {
+                std::cout << " @ 0x" << std::hex << variable.address;
+                if (size > sizeof(value)) {
+                    std::cout << " = <" << std::dec << size << " bytes; value unavailable>\n";
+                    return;
                 }
-                if (t.has(dwarf::DW_AT::type))
-                    t = t[dwarf::DW_AT::type].as_reference();
-                else
-                    break;
+                unsigned char bytes[sizeof(value)]{};
+                if (!dbg.read_bytes(variable.address, bytes, size)) {
+                    std::cout << " = <cannot read>\n" << std::dec;
+                    return;
+                }
+                value = 0;
+                for (std::size_t i = 0; i < size; ++i)
+                    value |= std::uint64_t(bytes[i]) << (i * 8);
+            } else if (variable.kind == debug_variable::location::reg) {
+                std::cout << " (in reg " << std::dec << variable.regnum << ")";
+                try {
+                    value = get_register_value_from_dwarf_register(dbg.get_target(),
+                                                                  variable.regnum);
+                } catch (const std::exception &) {
+                    std::cout << " = <unavailable>\n";
+                    return;
+                }
             }
-            return 8;
-        }
-
-        void print_one_variable(debugger &dbg, const dwarf::die &var, uint64_t frame_base,
-                                int &count) {
-            if (!var.has(dwarf::DW_AT::name) || !var.has(dwarf::DW_AT::location))
-                return;
-            auto loc = var[dwarf::DW_AT::location];
-            if (loc.get_type() != dwarf::value::type::exprloc &&
-                loc.get_type() != dwarf::value::type::block)
-                return;
-            size_t sz = 0;
-            const auto *b = reinterpret_cast<const uint8_t *>(loc.as_block(&sz));
-            if (sz == 0)
-                return;
-            uint8_t op = b[0];
-            std::string name = dwarf::at_name(var);
-            if (op == static_cast<uint8_t>(dwarf::DW_OP::fbreg)) {
-                int64_t offset = 0;
-                read_sleb128(b + 1, &offset);
-                uint64_t addr = frame_base + (uint64_t)offset;
-                size_t vsize = type_size_bytes(var);
-                uint64_t val = dbg.read_memory(addr);
-                if (vsize < 8)
-                    val &= (vsize == 8) ? ~0ULL : ((1ULL << (8 * vsize)) - 1);
-                std::cout << "  " << name << " @ 0x" << std::hex << addr << " = 0x" << val << " ("
-                          << std::dec << vsize << " bytes)\n";
-                ++count;
-            } else if (op >= static_cast<uint8_t>(dwarf::DW_OP::reg0) &&
-                       op <= static_cast<uint8_t>(dwarf::DW_OP::reg31)) {
-                unsigned regnum = op - static_cast<uint8_t>(dwarf::DW_OP::reg0);
-                uint64_t val = get_register_value_from_dwarf_register(dbg.get_pid(), regnum);
-                std::cout << "  " << name << " (in reg " << regnum << ") = 0x" << std::hex << val
-                          << "\n";
-                ++count;
-            } else if (op == static_cast<uint8_t>(dwarf::DW_OP::regx)) {
-                unsigned regnum = 0;
-                read_uleb128(b + 1, &regnum);
-                uint64_t val = get_register_value_from_dwarf_register(dbg.get_pid(), regnum);
-                std::cout << "  " << name << " (in reg " << regnum << ") = 0x" << std::hex << val
-                          << "\n";
-                ++count;
-            } else if (op == static_cast<uint8_t>(dwarf::DW_OP::addr)) {
-                uint64_t addr = 0;
-                for (int k = 0; k < 8 && (size_t)(1 + k) < sz; ++k)
-                    addr |= (uint64_t)b[1 + k] << (8 * k);
-                uint64_t val = dbg.read_memory(addr);
-                std::cout << "  " << name << " (global) @ 0x" << std::hex << addr << " = 0x" << val
-                          << "\n";
-                ++count;
-            } else {
-                std::cout << "  " << name << " (unsupported location op 0x" << std::hex << (int)op
-                          << ")\n";
-                ++count;
-            }
-        }
-
-        void walk_variables(debugger &dbg, const dwarf::die &d, uint64_t frame_base, int &count) {
-            for (const auto &child : d) {
-                if (child.tag == dwarf::DW_TAG::variable ||
-                    child.tag == dwarf::DW_TAG::formal_parameter)
-                    print_one_variable(dbg, child, frame_base, count);
-                else if (child.tag == dwarf::DW_TAG::lexical_block)
-                    walk_variables(dbg, child, frame_base, count);
-            }
+            if (size < sizeof(value)) value &= (std::uint64_t(1) << (size * 8)) - 1;
+            std::cout << " = 0x" << std::hex << value << " (" << std::dec << size
+                      << " bytes)\n";
         }
     } // namespace
 
     void print_variables(debugger &dbg) {
-        if (!dbg.dwarf_ok()) {
-            std::cout << "DWARF not available; rebuild the target with -gdwarf-4.\n";
-            return;
-        }
-        auto pc = dbg.offset_load_address(dbg.get_pc());
-        dwarf::die func;
+        const auto pc = dbg.get_pc();
         try {
-            func = dbg.get_function_from_pc(pc);
-        } catch (const std::exception &) {
-            std::cout << "Cannot find function at current PC.\n";
-            return;
+            (void)dbg.get_function_from_pc(pc);
+            // Frame-pointer unwinding remains the fallback until CFI support is added.
+            const auto frame_base = get_register_value(dbg.get_target(), reg::rbp) + 16;
+            const auto variables = dbg.variables_at(pc, frame_base);
+            for (const auto &variable : variables) print_one_variable(dbg, variable);
+            if (variables.empty()) std::cout << "(no local variables at this scope)\n";
+        } catch (const std::exception &e) {
+            std::cout << "Cannot inspect variables: " << e.what() << ".\n";
         }
-        if (!func.valid()) {
-            std::cout << "Cannot find function at current PC.\n";
-            return;
-        }
-        uint64_t frame_base = 0;
-        bool have_fb = false;
-        if (func.has(dwarf::DW_AT::frame_base)) {
-            auto fb = func[dwarf::DW_AT::frame_base];
-            if (fb.get_type() == dwarf::value::type::exprloc ||
-                fb.get_type() == dwarf::value::type::block) {
-                size_t sz = 0;
-                const auto *b = reinterpret_cast<const uint8_t *>(fb.as_block(&sz));
-                if (sz > 0) {
-                    uint8_t op = b[0];
-                    if (op == static_cast<uint8_t>(dwarf::DW_OP::call_frame_cfa)) {
-
-                        frame_base = get_register_value(dbg.get_pid(), reg::rbp) + 16;
-                        have_fb = true;
-                    } else if (op >= static_cast<uint8_t>(dwarf::DW_OP::reg0) &&
-                               op <= static_cast<uint8_t>(dwarf::DW_OP::reg31)) {
-                        unsigned regnum = op - static_cast<uint8_t>(dwarf::DW_OP::reg0);
-                        frame_base = get_register_value_from_dwarf_register(dbg.get_pid(), regnum);
-                        have_fb = true;
-                    } else if (op == static_cast<uint8_t>(dwarf::DW_OP::regx)) {
-                        unsigned regnum = 0;
-                        read_uleb128(b + 1, &regnum);
-                        frame_base = get_register_value_from_dwarf_register(dbg.get_pid(), regnum);
-                        have_fb = true;
-                    }
-                }
-            }
-        }
-        if (!have_fb) {
-            std::cout << "Frame base unavailable at current PC.\n";
-            return;
-        }
-        int count = 0;
-        walk_variables(dbg, func, frame_base, count);
-        if (count == 0)
-            std::cout << "(no local variables at this scope)\n";
     }
 
-    namespace {
-        void collect_walk(const dwarf::die &d, uint64_t frame_base,
-                          std::vector<variable_info> &out) {
-            for (const auto &child : d) {
-                if (child.tag == dwarf::DW_TAG::variable || child.tag == dwarf::DW_TAG::formal_parameter) {
-                    if (child.has(dwarf::DW_AT::name) && child.has(dwarf::DW_AT::location)) {
-                        auto loc = child[dwarf::DW_AT::location];
-                        if (loc.get_type() == dwarf::value::type::exprloc ||loc.get_type() == dwarf::value::type::block) {
-                            size_t sz = 0;
-                            const auto *b = reinterpret_cast<const uint8_t *>(loc.as_block(&sz));
-                            if (sz > 1 && b[0] == static_cast<uint8_t>(dwarf::DW_OP::fbreg)) {
-                                int64_t off = 0;
-                                read_sleb128(b + 1, &off);
-                                variable_info v;
-                                v.name = dwarf::at_name(child);
-                                v.cfa_offset = off;
-                                v.address = frame_base + (uint64_t)off;
-                                out.push_back(v);
-                            }
-                        }
-                    }
-                } else if (child.tag == dwarf::DW_TAG::lexical_block) {
-                    collect_walk(child, frame_base, out);
-                }
-            }
-        }
-    } // namespace
-
-    std::vector<variable_info> collect_local_variables(const dwarf::die &func,
-                                                        uint64_t frame_base) {
+    std::vector<variable_info> collect_local_variables(debugger &dbg, uint64_t runtime_pc,
+                                                       uint64_t frame_base) {
         std::vector<variable_info> out;
-        collect_walk(func, frame_base, out);
+        for (const auto &variable : dbg.variables_at(runtime_pc, frame_base)) {
+            if (variable.kind == debug_variable::location::memory &&
+                variable.has_cfa_offset)
+                out.push_back({variable.name, variable.cfa_offset, variable.address});
+        }
         return out;
     }
 } // namespace minidbg

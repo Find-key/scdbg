@@ -4,7 +4,6 @@
 #include "registers.hpp"
 #include "variables.hpp"
 
-#include <dwarf++.hh>
 
 #include <cstdint>
 #include <cstdio>
@@ -27,7 +26,7 @@ namespace minidbg {
             uint64_t pc = 0;
             uint64_t rbp = 0;
             uint64_t ret = 0;
-            dwarf::die func;
+            function_info func;
             bool symbolized = false;
         };
 
@@ -35,7 +34,7 @@ namespace minidbg {
             if (!f.symbolized)
                 return "<unknown>";
             try {
-                return dwarf::at_name(f.func);
+                return f.func.name;
             } catch (const std::exception &) {
                 return "<unnamed>";
             }
@@ -73,25 +72,16 @@ namespace minidbg {
         }
 
         std::string code_symbol(debugger &dbg, uint64_t addr) {
-            try {
-                auto func = dbg.get_function_from_pc(dbg.offset_load_address(addr));
-                if (func.valid() && func.has(dwarf::DW_AT::name) &&
-                    func.has(dwarf::DW_AT::low_pc)) {
-                    auto low = func[dwarf::DW_AT::low_pc].as_address();
-                    int64_t delta = (int64_t)dbg.offset_load_address(addr) - (int64_t)low;
-                    std::string name = dwarf::at_name(func);
-                    if (delta > 0)
-                        name += "+" + std::to_string(delta);
-                    return "(" + name + ")";
-                }
-            } catch (const std::exception &) {
-            }
-            return "";
+            const std::string name = dbg.symbolize(addr);
+            return name.empty() ? "" : "(" + name + ")";
         }
 
         // Raw bytes at addr as "48 8b 45 f8 ..." (8 bytes; Capstone disassembly would be a nicer follow-up).
         std::string instr_bytes(debugger &dbg, uint64_t addr) {
-            uint64_t v = dbg.read_memory(addr);
+            uint64_t v = 0;
+            if (!dbg.try_read_memory(addr, v)) {
+                return "<unreadable>";
+            }
             std::ostringstream os;
             for (int i = 7; i >= 0; --i)
                 os << std::hex << std::setw(2) << std::setfill('0') << ((v >> (8 * i)) & 0xff)
@@ -112,7 +102,11 @@ namespace minidbg {
             }
             uint64_t cur = value;
             for (int depth = 0; depth < kMaxTelescopeDepth; ++depth) {
-                uint64_t next = dbg.read_memory(cur);
+                uint64_t next = 0;
+                if (!dbg.try_read_memory(cur, next)) {
+                    out += " —▸ <unreadable>";
+                    break;
+                }
                 int p = probe_mapping(dbg.get_pid(), next);
                 if (p == 0) {
                     out += " ◂— " + hex_str(next);
@@ -132,13 +126,13 @@ namespace minidbg {
     } // namespace
 
     void print_stack(debugger &dbg) {
-        uint64_t rsp = get_register_value(dbg.get_pid(), reg::rsp);
+        uint64_t rsp = get_register_value(dbg.get_target(), reg::rsp);
         print_telescope(dbg, rsp, kDefaultCount);
     }
 
     void print_telescope(debugger &dbg, uint64_t base, int count) {
-        uint64_t rsp = get_register_value(dbg.get_pid(), reg::rsp);
-        uint64_t rbp = get_register_value(dbg.get_pid(), reg::rbp);
+        uint64_t rsp = get_register_value(dbg.get_target(), reg::rsp);
+        uint64_t rbp = get_register_value(dbg.get_target(), reg::rbp);
         for (int i = 0; i < count; ++i) {
             uint64_t addr = base + 8 * (uint64_t)i;
             std::ostringstream idx;
@@ -158,45 +152,57 @@ namespace minidbg {
                 std::cout << off.str() << "     ";
             }
 
-            std::cout << render_slot_value(dbg, dbg.read_memory(addr)) << "\n";
+            uint64_t value = 0;
+            if (!dbg.try_read_memory(addr, value)) {
+                std::cout << "<invalid address>\n";
+                continue;
+            }
+            std::cout << render_slot_value(dbg, value) << "\n";
         }
         std::cout << std::dec << std::setfill(' ');
     }
 
     void print_frames(debugger &dbg) {
-        if (!dbg.dwarf_ok()) {
-            std::cout << "DWARF not available; rebuild the target with -gdwarf-4.\n";
+        uint64_t pc = dbg.get_pc();
+        if (!dbg.dwarf_ok_at(pc)) {
+            std::cout << "DWARF debug information is unavailable.\n";
             return;
         }
 
         std::vector<frame_info> frames;
-        uint64_t pc = dbg.get_pc();
-        uint64_t rbp = get_register_value(dbg.get_pid(), reg::rbp);
+        uint64_t rbp = get_register_value(dbg.get_target(), reg::rbp);
 
         while ((int)frames.size() < kMaxFrames) {
             frame_info f;
             f.pc = pc;
             f.rbp = rbp;
             try {
-                dwarf::die func = dbg.get_function_from_pc(dbg.offset_load_address(pc));
-                if (func.valid() && func.has(dwarf::DW_AT::name)) {
+                auto func = dbg.get_function_from_pc(pc);
+                if (func.valid() && !func.name.empty()) {
                     f.func = func;
                     f.symbolized = true;
                 }
             } catch (const std::exception &) {
             }
-            if (f.symbolized)
-                f.ret = dbg.read_memory(f.rbp + 8);
+            if (f.symbolized) {
+                uint64_t ret = 0;
+                if (!dbg.try_read_memory(f.rbp + 8, ret)) {
+                    frames.push_back(f);
+                    break;
+                }
+                f.ret = ret;
+            }
             frames.push_back(f);
             if (!f.symbolized || f.ret == 0)
                 break;
             pc = f.ret;
-            rbp = dbg.read_memory(f.rbp);
-            if (rbp == 0)
+            uint64_t next_rbp = 0;
+            if (!dbg.try_read_memory(f.rbp, next_rbp) || next_rbp == 0)
                 break;
+            rbp = next_rbp;
         }
 
-        uint64_t rsp = get_register_value(dbg.get_pid(), reg::rsp);
+        uint64_t rsp = get_register_value(dbg.get_target(), reg::rsp);
 
         std::cout << "frames (" << frames.size() << "):\n";
         for (size_t i = 0; i < frames.size(); ++i) {
@@ -229,7 +235,7 @@ namespace minidbg {
             if (f.symbolized) {
 
                 uint64_t frame_base = cfa;
-                auto vars = collect_local_variables(f.func, frame_base);
+                auto vars = collect_local_variables(dbg, f.pc, frame_base);
                 if (!vars.empty()) {
                     std::cout << "         locals:";
                     for (const auto &v : vars)

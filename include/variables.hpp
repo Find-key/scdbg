@@ -5,10 +5,6 @@
 #include <string>
 #include <vector>
 
-namespace dwarf {
-class die;
-}
-
 namespace minidbg {
     class debugger;
 
@@ -19,7 +15,8 @@ namespace minidbg {
     };
 
 
-    std::vector<variable_info> collect_local_variables(const dwarf::die &func,uint64_t frame_base);
+    std::vector<variable_info> collect_local_variables(debugger &dbg, uint64_t runtime_pc,
+                                                       uint64_t frame_base);
 
     void print_variables(debugger &dbg);
 } // namespace minidbg
