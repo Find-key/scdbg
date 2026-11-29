@@ -130,7 +130,7 @@ namespace minidbg {
                     error = m_error;
                     return false;
                 }
-                auto value = parse_binary();
+                auto value = parse_logical();
                 if (!m_error.empty()) {
                     error = m_error;
                     return false;
@@ -253,8 +253,17 @@ namespace minidbg {
                         i += 2;
                         continue;
                     }
+                    if (i + 1 < m_text.size()) {
+                        const std::string two = m_text.substr(i, 2);
+                        if (two == "==" || two == "!=" || two == "<=" || two == ">=" ||
+                            two == "&&" || two == "||") {
+                            m_tokens.push_back({token_kind::op, two, 0});
+                            i += 2;
+                            continue;
+                        }
+                    }
                     const std::string op(1, c);
-                    if (std::strchr("()[]*&.,+-", c)) {
+                    if (std::strchr("()[]*&.,+-!<>", c)) {
                         m_tokens.push_back({token_kind::op, op, 0});
                         ++i;
                         continue;
@@ -371,7 +380,7 @@ namespace minidbg {
                 return false;
             }
 
-            expr_value parse_binary() {
+            expr_value parse_additive() {
                 auto left = parse_unary();
                 while (m_error.empty()) {
                     bool minus = false;
@@ -419,6 +428,54 @@ namespace minidbg {
                 return left;
             }
 
+            expr_value parse_comparison() {
+                auto left = parse_additive();
+                while (m_error.empty()) {
+                    const auto &token = peek();
+                    if (token.kind != token_kind::op ||
+                        (token.text != "==" && token.text != "!=" && token.text != "<" &&
+                         token.text != "<=" && token.text != ">" && token.text != ">="))
+                        break;
+                    const std::string op = take().text;
+                    auto right = parse_additive();
+                    if (!left.available || !right.available) {
+                        left.available = false;
+                        continue;
+                    }
+                    bool result = false;
+                    if (op == "==") result = left.scalar == right.scalar;
+                    else if (op == "!=") result = left.scalar != right.scalar;
+                    else if (op == "<") result = left.scalar < right.scalar;
+                    else if (op == "<=") result = left.scalar <= right.scalar;
+                    else if (op == ">") result = left.scalar > right.scalar;
+                    else result = left.scalar >= right.scalar;
+                    left = scalar_value(result ? 1 : 0, m_dbg.lookup_type("int"));
+                }
+                return left;
+            }
+
+            expr_value parse_and() {
+                auto left = parse_comparison();
+                while (accept("&&")) {
+                    auto right = parse_comparison();
+                    left = scalar_value((left.available && right.available &&
+                                         left.scalar != 0 && right.scalar != 0) ? 1 : 0,
+                                        m_dbg.lookup_type("int"));
+                }
+                return left;
+            }
+
+            expr_value parse_logical() {
+                auto left = parse_and();
+                while (accept("||")) {
+                    auto right = parse_and();
+                    left = scalar_value((left.available && right.available &&
+                                         (left.scalar != 0 || right.scalar != 0)) ? 1 : 0,
+                                        m_dbg.lookup_type("int"));
+                }
+                return left;
+            }
+
             expr_value parse_unary() {
                 if (accept("*")) {
                     auto value = parse_unary();
@@ -444,6 +501,11 @@ namespace minidbg {
                     value.address = 0;
                     value.register_value = false;
                     return value;
+                }
+                if (accept("!")) {
+                    auto value = parse_unary();
+                    return scalar_value(value.available && value.scalar == 0 ? 1 : 0,
+                                        m_dbg.lookup_type("int"));
                 }
                 return parse_postfix(parse_primary());
             }
@@ -504,7 +566,7 @@ namespace minidbg {
                     if (try_cast(cast))
                         return cast;
                     expect("(");
-                    auto value = parse_binary();
+                    auto value = parse_logical();
                     if (!expect(")"))
                         return {};
                     return value;
@@ -582,7 +644,7 @@ namespace minidbg {
                         }
                         value = member(value, take().text, true);
                     } else if (accept("[")) {
-                        auto index = parse_binary();
+                        auto index = parse_logical();
                         if (!expect("]"))
                             return {};
                         value = index_value(value, index);
@@ -903,4 +965,53 @@ namespace minidbg {
         }
         std::cout << "\n";
     }
+    bool variable_is_aggregate(const debug_variable &variable) {
+        auto type = underlying(variable.type);
+        return type && (type->type == type_info::kind::struct_type ||
+                        type->type == type_info::kind::union_type ||
+                        type->type == type_info::kind::array);
+    }
+
+    void print_debug_variable_value(debugger &dbg, const debug_variable &variable) {
+        expr_value value;
+        value.type = variable.type;
+        if (!value.type) {
+            value.type = dbg.lookup_type("unsigned long");
+            if (!value.type) {
+                value.type = std::make_shared<type_info>();
+                value.type->name = "unsigned long";
+                value.type->size = 8;
+            }
+        }
+        switch (variable.kind) {
+        case debug_variable::location::memory:
+            value.address = variable.address;
+            value.lvalue = true;
+            value.available = true;
+            if (is_scalar(value.type))
+                value.available = read_scalar(dbg, value.address, value.type, value.scalar);
+            break;
+        case debug_variable::location::reg:
+            value.register_value = true;
+            value.lvalue = true;
+            value.available = true;
+            for (const auto &descriptor : g_register_descriptors) {
+                if (descriptor.dwarf_r == static_cast<int>(variable.regnum)) {
+                    value.register_id = descriptor.r;
+                    break;
+                }
+            }
+            value.scalar = get_register_value(dbg.get_target(), value.register_id);
+            break;
+        case debug_variable::location::immediate:
+            value.scalar = variable.value;
+            value.available = true;
+            break;
+        case debug_variable::location::unavailable:
+            value.available = false;
+            break;
+        }
+        print_value(dbg, value, 0, 0);
+    }
+
 } // namespace minidbg

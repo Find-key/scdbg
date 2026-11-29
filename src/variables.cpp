@@ -1,6 +1,7 @@
 #include "variables.hpp"
 
 #include "debugger.hpp"
+#include "expr.hpp"
 #include "registers.hpp"
 
 #include <algorithm>
@@ -23,6 +24,12 @@ namespace minidbg {
             }
             if (variable.kind == debug_variable::location::memory) {
                 std::cout << " @ 0x" << std::hex << variable.address;
+                if (variable_is_aggregate(variable)) {
+                    std::cout << " = ";
+                    print_debug_variable_value(dbg, variable);
+                    std::cout << "\n";
+                    return;
+                }
                 if (size > sizeof(value)) {
                     std::cout << " = <" << std::dec << size << " bytes; value unavailable>\n";
                     return;

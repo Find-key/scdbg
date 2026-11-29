@@ -1208,6 +1208,19 @@ namespace minidbg {
             if (id == m_loader_breakpoint) continue;
             if (bp.internal) { stop = true; show_source = true; continue; }
             if (!m_breakpoints.accepts(id)) continue;
+            if (!bp.condition.empty()) {
+                expr_value condition;
+                std::string error;
+                if (!evaluate_expression(*this, bp.condition, condition, error)) {
+                    std::cerr << "warning: breakpoint " << id << " condition: " << error << "\n";
+                    stop = true;
+                    show_source = true;
+                    m_user_breakpoint_stop = true;
+                    continue;
+                }
+                if (!condition.available || condition.scalar == 0)
+                    continue;
+            }
             bool silent = std::find(bp.commands.begin(), bp.commands.end(), "silent") != bp.commands.end();
             bool continued = false;
             if (!silent) {

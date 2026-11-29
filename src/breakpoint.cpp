@@ -4,8 +4,9 @@
 #include "utils.hpp"
 
 #include <algorithm>
+#include <cctype>
+#include <cstring>
 #include <iomanip>
-#include <regex>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -181,31 +182,53 @@ namespace minidbg {
     bool breakpoint_manager::accepts(int id) {
         auto &bp = get(id);
         if (bp.ignore_count) { --bp.ignore_count; return false; }
-        if (bp.condition.empty()) return true;
-        const auto value = get_register_value(m_target, bp.condition_reg);
-        const auto rhs = bp.condition_value;
-        if (bp.condition_op == "==") return value == rhs;
-        if (bp.condition_op == "!=") return value != rhs;
-        if (bp.condition_op == "<") return value < rhs;
-        if (bp.condition_op == ">") return value > rhs;
-        if (bp.condition_op == "<=") return value <= rhs;
-        return value >= rhs;
+        return true;
     }
 
     void breakpoint_manager::set_condition(int id, const std::string &expression) {
-        auto &bp = get(id);
-        if (expression.empty()) { bp.condition.clear(); return; }
-        std::smatch match;
-        static const std::regex pattern{R"(^\$([a-zA-Z0-9_]+)\s*(==|!=|<=|>=|<|>)\s*(0[xX][0-9a-fA-F]+|[0-9]+)$)"};
-        reg r;
-        std::uint64_t value;
-        if (!std::regex_match(expression, match, pattern) ||
-            !find_register(match[1].str(), r) || !parse_u64(match[3].str(), value))
-            throw std::runtime_error("condition expects $reg ==/!=/</>/<=/>= unsigned-value");
-        bp.condition_reg = r;
-        bp.condition_op = match[2].str();
-        bp.condition_value = value;
-        bp.condition = expression;
+        if (expression.empty()) {
+            get(id).condition.clear();
+            return;
+        }
+        int parens = 0, brackets = 0;
+        for (std::size_t i = 0; i < expression.size(); ++i) {
+            const char c = expression[i];
+            if (c == '$') {
+                const std::size_t start = ++i;
+                while (i < expression.size() &&
+                       (std::isalnum(static_cast<unsigned char>(expression[i])) ||
+                        expression[i] == '_'))
+                    ++i;
+                const std::string name = expression.substr(start, i - start);
+                reg r;
+                if (name.empty() || !find_register(name, r))
+                    throw std::runtime_error("unknown register '$" + name + "'");
+                --i;
+            } else if (c == '(') {
+                ++parens;
+            } else if (c == ')') {
+                if (--parens < 0)
+                    throw std::runtime_error("unbalanced ')' in condition");
+            } else if (c == '[') {
+                ++brackets;
+            } else if (c == ']') {
+                if (--brackets < 0)
+                    throw std::runtime_error("unbalanced ']' in condition");
+            } else if (c == '=') {
+                const bool part_of_compare =
+                    (i + 1 < expression.size() && expression[i + 1] == '=') ||
+                    (i > 0 && (expression[i - 1] == '=' || expression[i - 1] == '!' ||
+                               expression[i - 1] == '<' || expression[i - 1] == '>'));
+                if (!part_of_compare)
+                    throw std::runtime_error("condition uses '='; use '=='");
+            }
+        }
+        if (parens != 0 || brackets != 0)
+            throw std::runtime_error("unbalanced brackets in condition");
+        std::size_t last = expression.find_last_not_of(" \t");
+        if (last != std::string::npos && std::strchr("+-*/&|<>=!.", expression[last]))
+            throw std::runtime_error("condition ends with an operator");
+        get(id).condition = expression;
     }
 
     void breakpoint_manager::set_commands(int id, const std::vector<std::string> &commands) {

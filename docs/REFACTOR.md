@@ -19,7 +19,7 @@
 | Phase 2B：libdw + DWARF5 | ✅ 完成 | `debug_info` 接口 + libdw/libdwfl；DWARF2–5、debuglink/build-id |
 | Phase 4：CFI 展开 | ✅ 完成 | libdwfl `.eh_frame`/`.debug_frame`、信号帧、inline 链、rbp fallback |
 | Phase 5：类型/表达式核心 | 🟡 核心完成 | `type_info` + expr：p/ptype/set、结构体/数组/指针、基础 cast |
-| Phase 5+：补全/UI/脚本 | ⏭ 下一步 | bitfield、inline 局部变量、条件表达式、heap/ROP/UI/Python |
+| Phase 5+：补全/UI/脚本 | ⏭ 下一步 | bitfield、inline 局部变量、heap/bins、context/UI、Python；不做 ROP/gadget |
 
 > 当前 `grep -rn "ptrace(" src/` 除了 `main.cpp` 的 `PTRACE_TRACEME`（spawn 子进程）之外，只命中 `target.cpp`。这是 Phase 1 的核心验收标准。
 
@@ -32,7 +32,7 @@
    - `info breakpoints` / `delete` / `disable` / `ignore` / `condition`，以及 `commands`（silent / printf / continue）
    - watchpoint（DR0–DR3 + `PTRACE_POKEUSER`）
    - internal 临时断点统一走管理器，替换现在的 `set_breakpoint_at_address(..., true)` 手工管理
-   - 验收：启动时 `break printf` → `c` 自动命中；`info b` / `delete` / `condition` 可用；watchpoint 命中；现有 110 个用例全绿
+   - 验收：启动时 `break printf` → `c` 自动命中；`info b` / `delete` / `condition` 可用；watchpoint 命中；现有 111 个用例全绿
 
 2. **libdw + DWARF5（2–3 周，✅ 已完成）**
    - `debug_info` 接口；libdw 后端；line / function / type 查询
@@ -43,15 +43,15 @@
 3. **CFI 展开（3–4 周，✅ 已完成）**
    - `.eh_frame`（libdw 的 CFI 或 libunwind 过渡）；frame cache；inline frames
    - `bt` / `finish` / `next` 在 `-O2 -fomit-frame-pointer` 下可用
-   - 验收：与 gdb 在 20 个语料上逐帧对齐；无帧指针的 `bt` 正确（已完成，110 个集成用例）
+   - 验收：与 gdb 在 20 个语料上逐帧对齐；无帧指针的 `bt` 正确（已完成，111 个集成用例）
 
 4. **类型 / 值 / 表达式（3–5 周，🟡 核心完成）**
    - type graph、value、DWARF 位置求值、Pratt parser
-   - `p` / `ptype` / `set`，条件断点复用同一套表达式
+   - `p` / `ptype` / `set`，条件断点已复用同一套表达式
    - 重写 `variables`，支持结构体 / 数组 / 指针 / `<optimized out>`
    - 验收：`p *ptr`、`p arr[1]`、`p s->next->val`、`p/x $rsp+8` 可用
 
-之后：heap / bins / tcache、ROP、context、命令注册表 / 补全、Python 扩展（3–6 周+）。
+之后：heap / bins / tcache、context、命令注册表 / 补全、Python 扩展（3–6 周+）。ROP/gadget 与 checksec 扩展不内置，交给外部工具。
 
 时间按每天 2–3 小时、单人估算；每阶段都要求 `ctest` + ASan 通过。
 
@@ -473,7 +473,7 @@ void session::on_stop(const stop_event &);   // 分发事件 → context 渲染 
 
 > 实际完成情况：`target` / `stop_event` / `ptrace_target` 已落地；`--attach` / `detach` / `signal` 已实现；35 个集成测试覆盖 spawn、attach、信号、退出和 pwn 命令。
 >
-> **pwn essentials（已完成）**：`x` 内存查看、`search`、`got` / `plt`、`checksec`、Capstone `nearpc` / `disassemble` / `x/i`。剩余属于后续里程碑：heap / bins、ROP、attach 命令化（运行时切换 target）。
+> **pwn essentials（已完成）**：`x` 内存查看、`search`、`got` / `plt`、`checksec`、Capstone `nearpc` / `disassemble` / `x/i`。剩余属于后续里程碑：heap / bins、attach 命令化（运行时切换 target）。ROP/gadget、checksec 扩展不内置。
 >
 > 依赖策略见 [DEPENDENCIES.md](DEPENDENCIES.md)：Capstone 已接入（系统库优先 + FetchContent 固定版本 + 无库降级），libelfin 将在 Phase 2 替换为 libdw / libdwarf。
 
@@ -529,7 +529,8 @@ void session::on_stop(const stop_event &);   // 分发事件 → context 渲染 
 
 先做不依赖 glibc 内部结构的：
 
-- `vmmap`、`telescope`、`nearpc`、`hexdump/search`、`got`、`plt`、`checksec`、`canary`、`errno`。
+- `vmmap`、`telescope`、`nearpc`、`hexdump/search`、`got`、`plt`、`canary`、`errno`。
+- `checksec` 已有最小实现，不再扩展；ROP/gadget 不内置。
 
 再做 Python：
 
@@ -548,7 +549,7 @@ dbg.events.stop += on_stop
 - `heap`、`bins`、`vis_heap_chunks`、`tcache`、`arena`。
 - 依赖 libc 调试符号 + 版本探测 + 硬编码 offset 兜底（pwndbg 也是这么干的）。
 
-**DoD**：能对一个 pwn 题完成 checksec → 断 malloc → 看堆布局 → 找 system → ROP 的流程。
+**DoD**：能对一个 pwn 题完成断 malloc → 看堆布局 → 查看 tcache/bins → 用外部工具（checksec/ROPgadget/ropper）完成剩余流程。
 
 ### Phase 8：进阶（长期，按兴趣挑）
 

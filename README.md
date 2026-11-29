@@ -87,7 +87,7 @@ ctest --test-dir build --output-on-failure
 测试包含：
 
 - `unit`：命令行解析 / 字符串工具 / LEB128 的单元测试；
-- `integration`：110 个用例，编译一组测试目标（PIE / 非 PIE / DWARF4 / DWARF5 / CFI / 无调试信息 / 崩溃 / 参数传递 / attach / 信号 / 反汇编 / GOT / checksec），用 `--batch` 驱动调试器并断言输出。
+- `integration`：111 个用例，编译一组测试目标（PIE / 非 PIE / DWARF4 / DWARF5 / CFI / 无调试信息 / 崩溃 / 参数传递 / attach / 信号 / 反汇编 / GOT / checksec），用 `--batch` 驱动调试器并断言输出。
 
 也可以单独运行集成测试和 Ctrl-C pty 测试：
 
@@ -205,7 +205,7 @@ Process 1234 exited with code 0
 | `delete <id>` | 删除软件断点或 watchpoint | `delete 1` |
 | `disable <id>` / `enable <id>` | 禁用 / 启用，保留编号与配置 | `disable 1` |
 | `ignore <id> <n>` | 忽略后续 n 次命中；命中计数仍递增 | `ignore 1 2` |
-| `condition <id> [expr]` | 设置寄存器比较条件；省略 expr 清除 | `condition 1 $rdi == 3` |
+| `condition <id> [expr]` | 设置表达式条件；省略 expr 清除 | `condition 1 $rdi == 3`、`condition 2 n->val == 1` |
 | `commands <id> [cmd; ...]` | 设置命中命令；多行模式用 `end` 结束 | `commands 1 silent; printf "hit\n"; continue` |
 | `watch <addr> [size]` | 硬件写监视点，size 为 1/2/4/8，默认 8 | `watch 0x404020 4` |
 | `awatch <addr> [size]` | 硬件读写监视点；x86 无独立的只读监视模式 | `awatch 0x404020 4` |
@@ -259,7 +259,7 @@ end
 c
 ```
 
-条件暂限 `$reg ==/!=/</>/<=/>= value`，value 为无符号 64 位十进制或十六进制；不支持变量名、负数或通用表达式。先扣减 ignore，再判断条件；hit_count 包含被忽略及条件不满足的命中。
+条件复用 `p` 的表达式引擎，支持 `$reg`、变量、成员、数组、指针解引用、比较（`==`/`!=`/`<`/`<=`/`>`/`>=`）、`&&`/`||`/`!`。先扣减 ignore，再判断条件；hit_count 包含被忽略及条件不满足的命中。
 
 命令列表只支持 `silent`、`printf "literal"`、`continue`（或 `c`）；`printf` 输出字面文本，支持 `\n`、`\t`、`\\`、`\"` 转义，不做格式参数求值。`continue` 必须是最后一条。单行列表用分号分隔（引号内分号保留），多行列表以 `end` 原子替换；空列表可清除配置，缺少 `end` 会返回失败。新命令采用表中完整拼写；`info b` 是支持的缩写。
 
@@ -293,14 +293,15 @@ watchpoint 地址必须非零且按 size 对齐，捕获访问后停止；禁用
 4. **先 `c` 再单步**。程序启动后第一次停在动态加载器（`ld-linux`）中，此时 PC 不在你的代码里，`step` / `next` / `finish` 无法工作。请先 `c` 跑到你的断点，再进行单步。
 5. **无独立 `run` 命令**。被调试程序在 `main()` 中通过 `fork` + `execv` 直接拉起，进入 shell 即已开始调试。要传参数用 `--args <prog> <args...>`。
 6. **栈展开默认使用 CFI**（libdwfl `.eh_frame` / `.debug_frame`），支持 `-O2`、`-fomit-frame-pointer`、信号帧和 inline 帧；无 CFI 时回退到有界、校验的 rbp 链，并显示 `[frame-pointer fallback]`。JIT / 既无 CFI 又无可靠 rbp 的代码仍可能提前停止。
-7. **局部变量使用 CFI CFA / frame registers**，支持 `DW_OP_fbreg` / 寄存器 / `DW_OP_addr` 与部分位置列表；结构体、数组、指针解引用和 `<optimized out>` 还没有实现，inline 函数的局部变量仍按物理帧解析。
-8. **类型/表达式是核心子集**：支持基础类型、指针、数组、结构体/联合、typedef/enum 和常见 cast；还不支持函数调用、位域/匿名成员、多维数组的完整布局、复杂 C++ 名称和条件断点表达式。`variables` 仍保留原有的标量地址视图，`p`/`ptype` 提供类型化视图。
-9. **`Ctrl-C`**：提示符处取消当前输入行；spawn 的目标运行时会收到 `SIGINT` 并停下，attach 的目标由调试器发 `SIGSTOP` 停下；调试器自身不会被杀。后续会用 `PTRACE_SEIZE + PTRACE_INTERRUPT` 做更精确的中断。
-10. **attach 权限**：受 Yama `ptrace_scope` 限制时，只有父进程或显式 `prctl(PR_SET_PTRACER, PR_SET_PTRACER_ANY)` 的目标允许 attach；`EPERM` 会明确报出。必要时 `sudo sysctl kernel.yama.ptrace_scope=0`。
-11. **`got` 只解析 `.rela.plt`**（`R_X86_64_JUMP_SLOT`），不包括 `.rela.dyn` 的 `GLOB_DAT` 和符号版本信息；`plt` 通过扫描 `ff 25` 指令定位入口，适用于常见的 x86-64 PLT/PLT.sec 布局。
-12. **pending 符号断点**：可以启动后直接 `break printf` + `c`。未解析的函数名会保留为 pending，并通过动态加载器 `_dl_debug_state` 停点刷新模块与解析位置；支持后续 `dlopen` / `dlclose` / 重载及多个模块的同名函数。没有可用 loader rendezvous 时会给出警告，pending 只能在后续停止时解析。拼错的函数名也会成为 pending，请用 `info b` 检查。
-13. **反汇编**：默认用 Capstone；`-DMINIDBG_WITH_CAPSTONE=OFF` 或找不到库时，`x/i` / `nearpc` / `disassemble` 会退化为原始字节并给出提示。`search <number>` 固定搜索 8 字节小端值，搜索字符串请用引号。`x` 在断点地址处会显示被 `INT3` 覆盖前的原始字节。
-14. **共享库 DWARF 按需加载**：启动只解析主程序；`bt` / `stack` 对尚未加载 DWARF 的共享库先用 ELF 符号，避免启动时解析 libc 调试信息，隐藏帧可能只有裸地址。`vars`、源码行、`disassemble` 会按需加载对应模块；加载后 `bt` 能显示更多 libc 帧。
+7. **局部变量使用 CFI CFA / frame registers**，支持 `DW_OP_fbreg` / 寄存器 / `DW_OP_addr` 与部分位置列表；结构体/数组/指针解引用通过 `p` 查看，`variables` 仍是标量地址视图。`<optimized out>` 和 inline 函数的局部变量尚未按作用域拆分。
+8. **工具范围**：`checksec` 保留现有最小实现，不再扩展；ROP/gadget 不内置，请使用 ROPgadget/ropper 等外部工具。`got` / `plt` 继续保留。
+9. **类型/表达式是核心子集**：支持基础类型、指针、数组、结构体/联合、typedef/enum 和常见 cast；还不支持函数调用、位域/匿名成员、多维数组的完整布局、复杂 C++ 名称和 inline 局部变量。`variables` 对标量保留原有地址/值视图，对结构体/数组使用类型化打印；`p`/`ptype` 提供完整类型化视图。
+10. **`Ctrl-C`**：提示符处取消当前输入行；spawn 的目标运行时会收到 `SIGINT` 并停下，attach 的目标由调试器发 `SIGSTOP` 停下；调试器自身不会被杀。后续会用 `PTRACE_SEIZE + PTRACE_INTERRUPT` 做更精确的中断。
+11. **attach 权限**：受 Yama `ptrace_scope` 限制时，只有父进程或显式 `prctl(PR_SET_PTRACER, PR_SET_PTRACER_ANY)` 的目标允许 attach；`EPERM` 会明确报出。必要时 `sudo sysctl kernel.yama.ptrace_scope=0`。
+12. **`got` 只解析 `.rela.plt`**（`R_X86_64_JUMP_SLOT`），不包括 `.rela.dyn` 的 `GLOB_DAT` 和符号版本信息；`plt` 通过扫描 `ff 25` 指令定位入口，适用于常见的 x86-64 PLT/PLT.sec 布局。
+13. **pending 符号断点**：可以启动后直接 `break printf` + `c`。未解析的函数名会保留为 pending，并通过动态加载器 `_dl_debug_state` 停点刷新模块与解析位置；支持后续 `dlopen` / `dlclose` / 重载及多个模块的同名函数。没有可用 loader rendezvous 时会给出警告，pending 只能在后续停止时解析。拼错的函数名也会成为 pending，请用 `info b` 检查。
+14. **反汇编**：默认用 Capstone；`-DMINIDBG_WITH_CAPSTONE=OFF` 或找不到库时，`x/i` / `nearpc` / `disassemble` 会退化为原始字节并给出提示。`search <number>` 固定搜索 8 字节小端值，搜索字符串请用引号。`x` 在断点地址处会显示被 `INT3` 覆盖前的原始字节。
+15. **共享库 DWARF 按需加载**：启动只解析主程序；`bt` / `stack` 对尚未加载 DWARF 的共享库先用 ELF 符号，避免启动时解析 libc 调试信息，隐藏帧可能只有裸地址。`vars`、源码行、`disassemble` 会按需加载对应模块；加载后 `bt` 能显示更多 libc 帧。
 
 ## 项目结构
 
@@ -352,7 +353,7 @@ minidbg/
 ├── tests/
 │   ├── unit/test_utils.cpp        # 单元测试（CLI / 字符串 / LEB128）
 │   ├── unit/test_unwinder.cpp     # unwinder 边界与 fallback 单元测试
-│   └── integration/run_tests.py   # 编译测试目标 + 脚本化会话 + golden 断言（110 个用例）
+│   └── integration/run_tests.py   # 编译测试目标 + 脚本化会话 + golden 断言（111 个用例）
 ├── examples/
 │   ├── hello.cpp         # 示例目标程序
 │   └── stacktest.cpp     # 变量 / 回溯测试目标程序（带 -g -O0）
@@ -381,6 +382,6 @@ minidbg/
 
 `p` / `ptype` / `set` 使用 libdw 的纯数据类型图：基础类型、指针、数组、结构体/联合、typedef、const/volatile 和 enum。表达式支持 `$reg`、变量、`*`、`&`、`.`、`->`、`[]`、基础 cast 以及指针加减；结构体/数组会递归打印，`p/s` 读取 C 字符串。
 
-`set` 支持标量变量、结构体成员、数组元素、解引用左值和 `$reg`；赋值后会让 frame cache 失效。当前仍不支持函数调用、位域/匿名成员、多维数组完整布局和条件断点中的通用表达式。
+`set` 支持标量变量、结构体成员、数组元素、解引用左值和 `$reg`；赋值后会让 frame cache 失效。当前仍不支持函数调用、位域/匿名成员、多维数组完整布局和 inline 局部变量。
 
 若用户环境设置了 `DEBUGINFOD_URLS`，libdwfl 会按该设置查找远程调试文件，首次查询可能等待网络。仅使用本地文件时可用 `DEBUGINFOD_URLS= ./build/scdbg ...`；回归测试清空该变量以避免网络影响。大型系统调试文件的首次索引也会增加启动时间。C++ 复杂名称含空格时仍受现有命令分词器限制，可用 linkage name。

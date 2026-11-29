@@ -1146,7 +1146,7 @@ def main():
         line = next(i for i, text in enumerate(SOURCES["types"].splitlines(), 1)
                     if "return x +" in text)
         code, output = harness.run(harness.programs["types"], [
-            "break %s:%d" % (source, line), "c",
+            "break %s:%d" % (source, line), "c", "vars",
             "p x", "p/x x", "p arr", "p arr[1]", "p *arr", "p arr+1", "p *(arr+1)",
             "p n1", "p n1.val",
             "p n1.next->val", "p *n1.next", "p &x", "p/s msg", "p global",
@@ -1160,6 +1160,8 @@ def main():
         require("{10, 20, 30, 40}" in output, "array printing failed", output)
         require(re.search(r"(?m)^20$", output), "array index failed", output)
         require(re.search(r"(?m)^10$", output), "array decay failed", output)
+        require(re.search(r"n1 @ 0x[0-9a-f]+ = \{val = 1, next = 0x[0-9a-f]+\}", output) is not None,
+                "aggregate variables printing failed", output)
         require(re.search(r"\{val = 1, next = 0x[0-9a-f]+\}", output) is not None,
                 "struct printing failed", output)
         require("2" in output and "hello" in output and "123" in output,
@@ -1171,6 +1173,21 @@ def main():
         require("{val = 9, next = 0x" in output, "set member failed", output)
         require(re.search(r"(?m)^5$", output), "set global failed", output)
         require(re.search(r"(?m)^0x[0-9a-f]+$", output), "p register failed", output)
+
+    def test_expr_condition():
+        source = harness.sources["types"]
+        line = next(i for i, text in enumerate(SOURCES["types"].splitlines(), 1)
+                    if "return x +" in text)
+        code, output = harness.run(harness.programs["types"], [
+            "break %s:%d" % (source, line),
+            "condition 1 n1.val == 1", "c", "p n1.val",
+            "condition 1 n1.val == 2", "c"])
+        require(code == 0, "conditional breakpoint session failed", output)
+        require(output.count("Hit breakpoint") == 1,
+                "conditional breakpoint hit count wrong", output)
+        require("Process" in output and "exited" in output,
+                "false condition did not resume to exit", output)
+        require(re.search(r"(?m)^1$", output), "condition body did not run", output)
 
     tests = [("cfi_gdb_case_%02d" % case, lambda case=case: test_cfi_case(case)) for case in range(20)] + [
         ("cfi_finish_optimized", test_cfi_finish),
@@ -1188,6 +1205,7 @@ def main():
         ("cfi_next_user_breakpoint", test_cfi_next_user_breakpoint),
         ("cfi_finish_user_breakpoint", test_cfi_finish_user_breakpoint),
         ("expr_structs", test_expr_structs),
+        ("expr_condition", test_expr_condition),
         ("dwarf5_session", test_dwarf5_session),
         ("dwarf_default_session", test_dwarf_default_session),
         ("dwarf5_nopie_session", test_dwarf5_nopie_session),

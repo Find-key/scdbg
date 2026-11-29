@@ -29,6 +29,9 @@ namespace minidbg {
     // format: 0/default, 'x', 'd', 'u', 'c', 's'
     void print_expression(debugger &dbg, const std::string &text, char format);
     void print_type_expression(debugger &dbg, const std::string &text);
+
+    bool variable_is_aggregate(const debug_variable &variable);
+    void print_debug_variable_value(debugger &dbg, const debug_variable &variable);
 } // namespace minidbg
 
 #endif

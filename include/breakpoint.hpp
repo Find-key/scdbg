@@ -41,9 +41,6 @@ namespace minidbg {
         std::vector<std::uintptr_t> locations;
         std::uint64_t hit_count{0}, ignore_count{0};
         std::string condition;
-        reg condition_reg{reg::rax};
-        std::string condition_op;
-        std::uint64_t condition_value{0};
         std::vector<std::string> commands;
         int watch_slot{-1};
         unsigned watch_size{1};
