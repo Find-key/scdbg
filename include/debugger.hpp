@@ -85,6 +85,12 @@ namespace minidbg {
 
         void print_backtrace();
 
+        // pwndbg-style helpers shared with the pwn command layer.
+        void print_pie();
+        void print_libc();
+        void print_canary();
+        bool module_base_for(std::uint64_t runtime_addr, std::uintptr_t &base) const;
+
         // One physical-frame snapshot per stopped target state, shared by every consumer.
         const unwind_result &stack_frames();
         std::vector<inline_function> inline_frames_at(std::uint64_t runtime_pc);

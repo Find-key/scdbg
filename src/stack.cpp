@@ -106,9 +106,11 @@ namespace minidbg {
         }
     } // namespace
 
-    void print_stack(debugger &dbg) {
+    void print_stack(debugger &dbg, int count) {
+        if (count <= 0)
+            count = kDefaultCount;
         uint64_t rsp = get_register_value(dbg.get_target(), reg::rsp);
-        print_telescope(dbg, rsp, kDefaultCount);
+        print_telescope(dbg, rsp, count);
     }
 
     void print_telescope(debugger &dbg, uint64_t base, int count) {

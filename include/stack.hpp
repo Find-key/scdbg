@@ -6,7 +6,7 @@
 namespace minidbg {
     class debugger;
 
-    void print_stack(debugger &dbg);
+    void print_stack(debugger &dbg, int count = 16);
 
     void print_telescope(debugger &dbg, uint64_t address, int count);
 

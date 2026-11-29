@@ -112,7 +112,7 @@ namespace minidbg {
                 << "  ptype <expr|type>                    Show a value/type declaration\n"
                 << "  set <lvalue> = <expr>                Assign to a variable, member, array element or register\n"
                 << "  frames                               Detailed frame view\n"
-                << "  stack (sta)                          pwndbg-style stack dump\n"
+                << "  stack (sta) [count]                  pwndbg-style stack dump\n"
                 << "  tele <addr> [count]                  Telescope memory view\n"
                 << "  x/<n><size><fmt> <addr>              Examine memory (e.g. x/16gx $rsp)\n"
                 << "  search <value|\"string\"> (find)     Search readable memory\n"
@@ -563,6 +563,19 @@ namespace minidbg {
             }
         } else if (is_prefix(command, "step")) {
             step_in();
+        } else if (command == "ni" || command == "nexti") {
+            int count = 1;
+            if (args.size() > 1 && (!parse_int(args[1], count) || count <= 0)) {
+                std::cerr << "error: invalid count: " << args[1] << "\n";
+                return false;
+            }
+            for (int i = 0; i < count && !is_exited(); ++i) {
+                single_step_instruction_with_breakpoint_check();
+                if (m_last_stop.type == stop_event::kind::signal ||
+                    m_last_stop.type == stop_event::kind::watchpoint) {
+                    break;
+                }
+            }
         } else if (is_prefix(command, "next")) {
             step_over();
         } else if (is_prefix(command, "finish")) {
@@ -588,7 +601,12 @@ namespace minidbg {
         } else if (is_prefix(command, "backtrace")) {
             print_backtrace();
         } else if (is_prefix(command, "stack")) {
-            print_stack(*this);
+            int count = 16;
+            if (args.size() > 1 && (!parse_int(args[1], count) || count <= 0)) {
+                std::cerr << "error: invalid count: " << args[1] << "\n";
+                return false;
+            }
+            print_stack(*this, count);
         } else if (is_prefix(command, "tele")) {
             if (args.size() < 2) {
                 std::cerr << "usage: tele <address> [count]\n";
@@ -665,6 +683,35 @@ namespace minidbg {
             print_plt(*this);
         } else if (is_prefix(command, "checksec")) {
             print_checksec(*this);
+        } else if (command == "pie") {
+            print_pie();
+        } else if (command == "libc") {
+            print_libc();
+        } else if (command == "canary") {
+            print_canary();
+        } else if (command == "brva" || command.rfind("b*0x", 0) == 0 ||
+                   command.rfind("b*0X", 0) == 0 || command.rfind("breakrva", 0) == 0) {
+            std::string value = args[0];
+            if (value == "brva" || value == "breakrva") {
+                if (args.size() < 2) {
+                    std::cerr << "usage: brva <offset>\n";
+                    return false;
+                }
+                value = args[1];
+            }
+            if (!value.empty() && value[0] == '*')
+                value = value.substr(1);
+            std::uint64_t offset = 0;
+            if (!parse_u64(value, offset)) {
+                std::cerr << "error: invalid offset: " << value << "\n";
+                return false;
+            }
+            return set_breakpoint_at_address(m_load_address + offset);
+        } else if (command == "heap" || command == "bins" || command == "vis" ||
+                   command == "vis_heap_chunks" || command == "vis-heap-chunks") {
+            std::cerr << "error: the '" << command
+                      << "' command is not implemented yet (planned: heap/bins view)\n";
+            return false;
         } else if (is_prefix(command, "detach")) {
             if (!m_target->alive()) {
                 std::cerr << "error: the process is not being traced\n";
@@ -1494,6 +1541,65 @@ namespace minidbg {
         }
         if (!snapshot.error.empty()) std::cout << "  (unwind stopped: " << snapshot.error << ")\n";
         if (snapshot.truncated) std::cout << "  (backtrace truncated)\n";
+    }
+
+    bool debugger::module_base_for(std::uint64_t runtime_addr, std::uintptr_t &base) const {
+        const auto *mod = m_modules.find(runtime_addr);
+        if (!mod)
+            return false;
+        base = mod->base;
+        return true;
+    }
+
+    void debugger::print_pie() {
+        if (!m_elf.valid()) {
+            std::cerr << "error: no ELF image loaded\n";
+            return;
+        }
+        const bool is_pie = m_elf.get_hdr().type == elf::et::dyn;
+        std::cout << "PIE: " << (is_pie ? "enabled" : "disabled") << " ("
+                  << (is_pie ? "ET_DYN" : "ET_EXEC") << ")\n";
+        std::cout << "base: 0x" << std::hex << m_load_address << std::dec << "\n";
+    }
+
+    void debugger::print_libc() {
+        bool found = false;
+        for (const auto &mod : m_modules.modules()) {
+            const auto name = mod->basename();
+            if (name.find("libc.so") == std::string::npos)
+                continue;
+            found = true;
+            std::cout << "libc: " << mod->path << "\n"
+                      << "  base: 0x" << std::hex << mod->base;
+            for (const char *needle : {"__libc_start_main", "system", "malloc", "free"}) {
+                const auto syms = lookup_symbol(needle);
+                if (!syms.empty())
+                    std::cout << "\n  " << syms.front().name << " (0x"
+                              << std::hex << syms.front().addr << ")";
+            }
+            std::cout << std::dec << "\n";
+        }
+        if (!found)
+            std::cout << "libc is not mapped yet\n";
+    }
+
+    void debugger::print_canary() {
+        // fs:0x28 holds the TLS canary on x86-64 glibc. Reading TLS through
+        // the target is enough for the usual single-threaded pwn target.
+        std::uint64_t fs_base = 0;
+        if (!m_target->read_register(reg::fs_base, fs_base) || fs_base == 0) {
+            std::cout << "canary: unavailable (cannot read fs_base)\n";
+            return;
+        }
+        std::uint64_t canary = 0;
+        if (!try_read_memory(fs_base + 0x28, canary)) {
+            std::cout << "canary: unavailable (TLS not readable)\n";
+            return;
+        }
+        std::cout << "canary: 0x" << std::hex << canary;
+        if ((canary & 0xff) == 0)
+            std::cout << " (looks valid: low byte is 0x00)";
+        std::cout << std::dec << "\n";
     }
 
     std::uint64_t debugger::get_offset_pc() {
