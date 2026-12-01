@@ -6,6 +6,7 @@
 #include "disasm.hpp"
 #include "registers.hpp"
 #include "target.hpp"
+#include "theme.hpp"
 #include "utils.hpp"
 
 #include <algorithm>
@@ -304,16 +305,66 @@ namespace minidbg {
                 const bool here = instruction.address == pc ||
                                   (pc > instruction.address &&
                                    pc < instruction.address + instruction.size);
-                std::cout << (here ? "-> " : "   ") << std::right << "0x" << std::hex
-                          << std::setw(16) << std::setfill('0') << instruction.address << std::dec
-                          << "  " << std::setfill(' ');
+                const bool color = dbg.config().color;
+                if (color && here) {
+                    std::cout << "\033[1;32m►  0x" << std::right << std::hex << std::setw(16)
+                              << std::setfill('0') << instruction.address << std::dec
+                              << "\033[0m  " << std::setfill(' ');
+                } else {
+                    std::cout << (here ? "-> " : "   ") << std::right << "0x" << std::hex
+                              << std::setw(16) << std::setfill('0') << instruction.address
+                              << std::dec << "  " << std::setfill(' ');
+                }
 
                 std::string symbol = dbg.symbolize(instruction.address);
                 if (!symbol.empty()) {
                     symbol = "<" + symbol + ">";
                 }
-                std::cout << std::left << std::setw(24) << symbol << "  " << std::setw(24)
-                          << instruction.bytes << "  " << instruction.text << "\n";
+                if (color && !symbol.empty()) {
+                    std::cout << "\033[35m" << std::left << std::setw(24) << symbol << "\033[0m  ";
+                } else {
+                    std::cout << std::left << std::setw(24) << symbol << "  ";
+                }
+                if (color) {
+                    std::cout << "\033[2m" << std::setw(24) << instruction.bytes << "\033[0m  ";
+                } else {
+                    std::cout << std::setw(24) << instruction.bytes << "  ";
+                }
+
+                const auto sp = instruction.text.find(' ');
+                const std::string mnemonic =
+                    sp == std::string::npos ? instruction.text : instruction.text.substr(0, sp);
+                const std::string operands =
+                    sp == std::string::npos ? "" : instruction.text.substr(sp);
+                if (color) {
+                    const char *mc = "\033[0m";
+                    if (mnemonic == "call" || mnemonic == "ret" || mnemonic == "syscall" ||
+                        mnemonic == "int" || mnemonic == "int3" ||
+                        (!mnemonic.empty() && mnemonic[0] == 'j')) {
+                        mc = "\033[1;31m";
+                    } else if (mnemonic.rfind("mov", 0) == 0 || mnemonic == "lea" ||
+                               mnemonic == "push" || mnemonic == "pop") {
+                        mc = "\033[36m";
+                    } else if (mnemonic == "cmp" || mnemonic == "test") {
+                        mc = "\033[33m";
+                    }
+                    std::cout << mc << mnemonic << "\033[0m" << operands;
+                } else {
+                    std::cout << instruction.text;
+                }
+
+                if (here) {
+                    const auto rflags = get_register_value(dbg.get_target(), reg::rflags);
+                    const int taken = predict_conditional_jump(mnemonic, rflags);
+                    if (taken == 1) {
+                        std::cout << (color ? "  \033[1;32m✔ JUMP TAKEN\033[0m"
+                                            : "  [JUMP TAKEN]");
+                    } else if (taken == 0) {
+                        std::cout << (color ? "  \033[2;31m✘ NOT TAKEN\033[0m"
+                                            : "  [NOT TAKEN]");
+                    }
+                }
+                std::cout << "\n";
 
                 addr += instruction.size;
                 ++i;

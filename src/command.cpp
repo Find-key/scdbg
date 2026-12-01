@@ -184,8 +184,8 @@ namespace minidbg {
         reg.add({"variables", {"vars", "v"}, "variables", "Show local variables in the current scope", {}, false, false});
         reg.add({"print", {"p"}, "p[/x|d|u|c|s] <expr>", "Evaluate and print a C-like expression", {}, false, false});
         reg.add({"ptype", {}, "ptype <expr|type>", "Print the type declaration of a value or type", {}, false, false});
-        reg.add({"set", {}, "set <lvalue> = <expr> | set <option> <value>", "Assign a target value or configure debugger settings", {"context", "context-sections", "color", "prompt", "logging"}, true, false});
-        reg.add({"show", {}, "show [context|context-sections|color|prompt|logging]", "Display current debugger settings", {"context", "context-sections", "color", "prompt", "logging"}, true, false});
+        reg.add({"set", {}, "set <lvalue> = <expr> | set <option> <value>", "Assign a target value or configure debugger settings", {"context", "context-clear", "context-sections", "color", "prompt", "logging"}, true, false});
+        reg.add({"show", {}, "show [context|context-clear|context-sections|color|prompt|logging]", "Display current debugger settings", {"context", "context-clear", "context-sections", "color", "prompt", "logging"}, true, false});
         reg.add({"context", {"ctx"}, "context [regs|disasm|source|stack|backtrace ...]", "Render the pwndbg-style register/disasm/source/stack/bt panel", {"regs", "disasm", "source", "stack", "backtrace"}, false, false});
         reg.add({"frames", {}, "frames", "Detailed per-frame CFI, inline, and local view", {}, false, false});
         reg.add({"stack", {"sta"}, "stack [count]", "pwndbg-style stack telescope dump (default 16)", {}, false, false});

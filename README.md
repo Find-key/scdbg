@@ -87,7 +87,7 @@ ctest --test-dir build --output-on-failure
 测试包含：
 
 - `unit`：命令行解析 / 字符串工具 / LEB128 的单元测试；
-- `integration`：118 个用例，编译一组测试目标（PIE / 非 PIE / DWARF3 / DWARF4 / DWARF5 / CFI / 无调试信息 / 崩溃 / 参数传递 / attach / 信号 / 反汇编 / GOT / checksec / 表达式与类型 / Phase 6 命令层与 context / Phase 7 glibc heap 与 errno），用 `--batch` 驱动调试器并断言输出。
+- `integration`：119 个用例，编译一组测试目标（PIE / 非 PIE / DWARF3 / DWARF4 / DWARF5 / CFI / 无调试信息 / 崩溃 / 参数传递 / attach / 信号 / 反汇编 / GOT / checksec / 表达式与类型 / Phase 6 命令层与 context / Phase 7 glibc heap 与 errno），用 `--batch` 驱动调试器并断言输出。
 
 也可以单独运行集成测试和 Ctrl-C pty 测试：
 
@@ -387,8 +387,8 @@ minidbg/
 ### 命令层与上下文面板（Phase 6）
 
 - **命令注册表与补全**：`command_registry` 统一管理所有命令、显式别名与子命令；`help [cmd]` 支持按命令或别名查详情；交互模式下通过 linenoise 提供命令/子命令/符号 Tab 补全，并将历史持久化到 `~/.scdbg_history`。
-- **配置与脚本**：`set context on|off`、`set context-sections <regs|disasm|source|stack|backtrace ...>`、`set color on|off`、`set prompt default|status`、`set logging on|off` / `set logging file <path>`，可通过 `show [option]` 查看；`source <file>` 执行脚本文件，交互启动时自动加载 `~/.scdbginit`（或 `~/.minidbginit`）。
-- **Context 面板**：`context`（`ctx`）按需渲染寄存器、反汇编、源码、栈与回溯；开启 `set context on` 后在每次停点自动渲染。
+- **配置与脚本**：`set context on|off`、`set context-clear on|off`、`set context-sections <regs|disasm|source|stack|backtrace ...>`、`set color on|off`（交互终端默认自动开启）、`set prompt default|status`、`set logging on|off` / `set logging file <path>`，可通过 `show [option]` 查看；`source <file>` 执行脚本文件，交互启动时自动加载 `~/.scdbginit`（或 `~/.minidbginit`）。
+- **Context 面板（pwndbg 风格）**：自适应终端宽度的居中 Unicode 横幅；按内存权限语义着色（代码红 / 栈粉 / 堆绿 / 可写黄 / 只读蓝）；寄存器单列望远镜展开（含 ASCII 字符串与反汇编预览）、跨停点变化 `*REG` 高亮、`EFLAGS` 标志位解码；反汇编语法着色与条件跳转预测（`✔ JUMP TAKEN` / `✘ NOT TAKEN`）；`vmmap` 与 `stack` 共享同一套语义配色。
 
 ### glibc 堆视图与 `errno`（Phase 7）
 

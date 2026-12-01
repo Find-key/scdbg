@@ -1,10 +1,13 @@
 #include "context.hpp"
 
 #include "debugger.hpp"
+#include "maps.hpp"
 #include "pwn.hpp"
 #include "registers.hpp"
 #include "stack.hpp"
+#include "theme.hpp"
 
+#include <algorithm>
 #include <iomanip>
 #include <iostream>
 #include <sstream>
@@ -12,43 +15,83 @@
 namespace minidbg {
     namespace {
         void print_banner(const std::string &title, bool color) {
-            const std::string line(40, '-');
+            const int width = terminal_width();
+            const std::string label = "[ " + title + " ]";
+            const int fill = std::max(4, width - static_cast<int>(label.size()) - 2);
+            const int left = fill / 2;
+            const int right = fill - left;
+
+            auto repeat_bar = [](int n) {
+                std::string s;
+                s.reserve(static_cast<std::size_t>(n) * 3);
+                for (int i = 0; i < n; ++i)
+                    s += "─";
+                return s;
+            };
+
             if (color) {
-                std::cout << "\033[1;36m[ " << title << " ]\033[0m " << line << "\n";
+                std::cout << "\033[2m" << repeat_bar(left) << "\033[0m "
+                          << "\033[1;36m" << label << "\033[0m "
+                          << "\033[2m" << repeat_bar(right) << "\033[0m\n";
             } else {
-                std::cout << "[ " << title << " ] " << line << "\n";
+                std::cout << repeat_bar(left) << " " << label << " " << repeat_bar(right) << "\n";
             }
         }
 
-        void print_compact_registers(debugger &dbg, bool color) {
+        void print_pwndbg_registers(debugger &dbg, debugger_config &cfg) {
             static const struct {
                 const char *name;
                 reg r;
             } gprs[] = {
-                {"rax", reg::rax}, {"rbx", reg::rbx}, {"rcx", reg::rcx}, {"rdx", reg::rdx},
-                {"rsi", reg::rsi}, {"rdi", reg::rdi}, {"rbp", reg::rbp}, {"rsp", reg::rsp},
-                {"r8", reg::r8},   {"r9", reg::r9},   {"r10", reg::r10}, {"r11", reg::r11},
-                {"r12", reg::r12}, {"r13", reg::r13}, {"r14", reg::r14}, {"r15", reg::r15},
-                {"rip", reg::rip}, {"eflags", reg::rflags},
+                {"RAX", reg::rax}, {"RBX", reg::rbx}, {"RCX", reg::rcx}, {"RDX", reg::rdx},
+                {"RDI", reg::rdi}, {"RSI", reg::rsi}, {"R8", reg::r8},   {"R9", reg::r9},
+                {"R10", reg::r10}, {"R11", reg::r11}, {"R12", reg::r12}, {"R13", reg::r13},
+                {"R14", reg::r14}, {"R15", reg::r15}, {"RBP", reg::rbp}, {"RSP", reg::rsp},
+                {"RIP", reg::rip},
             };
+
             auto &t = dbg.get_target();
-            const std::size_t count = sizeof(gprs) / sizeof(gprs[0]);
-            for (std::size_t i = 0; i < count; i += 2) {
-                for (std::size_t col = 0; col < 2 && i + col < count; ++col) {
-                    const auto &entry = gprs[i + col];
-                    const auto val = get_register_value(t, entry.r);
-                    if (col > 0)
-                        std::cout << "  ";
-                    if (color)
-                        std::cout << "\033[1;33m";
-                    std::cout << std::left << std::setw(6) << entry.name;
-                    if (color)
-                        std::cout << "\033[0m";
-                    std::cout << " 0x" << std::right << std::hex << std::setw(16)
-                              << std::setfill('0') << val << std::setfill(' ') << std::dec;
+            const auto maps = read_process_maps(dbg.get_pid());
+            std::unordered_map<int, std::uint64_t> current;
+
+            for (const auto &entry : gprs) {
+                const auto val = get_register_value(t, entry.r);
+                const int key = static_cast<int>(entry.r);
+                current[key] = val;
+                const bool changed = cfg.has_prev_regs && cfg.prev_regs.count(key) &&
+                                     cfg.prev_regs[key] != val;
+
+                if (changed) {
+                    if (cfg.color)
+                        std::cout << "\033[1;31m*" << std::left << std::setw(4) << entry.name
+                                  << "\033[0m ";
+                    else
+                        std::cout << "*" << std::left << std::setw(4) << entry.name << " ";
+                } else {
+                    if (cfg.color)
+                        std::cout << " \033[1;33m" << std::left << std::setw(4) << entry.name
+                                  << "\033[0m ";
+                    else
+                        std::cout << " " << std::left << std::setw(4) << entry.name << " ";
                 }
-                std::cout << "\n";
+                std::cout << render_telescope_value(dbg, val, maps, cfg.color, 3) << "\n";
             }
+
+            const auto rflags = get_register_value(t, reg::rflags);
+            const int fkey = static_cast<int>(reg::rflags);
+            current[fkey] = rflags;
+            const bool fchanged = cfg.has_prev_regs && cfg.prev_regs.count(fkey) &&
+                                  cfg.prev_regs[fkey] != rflags;
+            if (fchanged) {
+                std::cout << (cfg.color ? "\033[1;31m*EFLAGS\033[0m " : "*EFLAGS ");
+            } else {
+                std::cout << (cfg.color ? " \033[1;33mEFLAGS\033[0m " : " EFLAGS ");
+            }
+            std::cout << "0x" << std::hex << rflags << std::dec << " "
+                      << format_eflags(rflags, cfg.color) << "\n";
+
+            cfg.prev_regs = std::move(current);
+            cfg.has_prev_regs = true;
         }
 
         void print_source_section(debugger &dbg) {
@@ -69,14 +112,16 @@ namespace minidbg {
                name == "stack" || name == "backtrace";
     }
 
-    void print_context(debugger &dbg, const debugger_config &cfg,
+    void print_context(debugger &dbg, debugger_config &cfg,
                        const std::vector<std::string> &override_sections) {
+        if (cfg.context_clear)
+            std::cout << "\033[2J\033[H";
         const auto &sections =
             override_sections.empty() ? cfg.context_sections : override_sections;
         for (const auto &section : sections) {
             if (section == "regs") {
                 print_banner("REGISTERS", cfg.color);
-                print_compact_registers(dbg, cfg.color);
+                print_pwndbg_registers(dbg, cfg);
             } else if (section == "disasm") {
                 print_banner("DISASM", cfg.color);
                 print_nearpc(dbg, cfg.context_disasm_lines, "");
@@ -106,6 +151,8 @@ namespace minidbg {
         };
         if (option.empty() || option == "context")
             out << "context: " << (cfg.auto_context ? "on" : "off") << "\n";
+        if (option.empty() || option == "context-clear")
+            out << "context-clear: " << (cfg.context_clear ? "on" : "off") << "\n";
         if (option.empty() || option == "context-sections")
             out << "context-sections: " << join_sections() << "\n";
         if (option.empty() || option == "color")

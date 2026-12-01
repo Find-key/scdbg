@@ -104,8 +104,8 @@ namespace minidbg {
         }
 
         bool is_setting_keyword(const std::string &word) {
-            return word == "context" || word == "context-sections" || word == "color" ||
-                   word == "prompt" || word == "logging";
+            return word == "context" || word == "context-clear" || word == "context-sections" ||
+                   word == "color" || word == "prompt" || word == "logging";
         }
     } // namespace
 
@@ -291,6 +291,15 @@ namespace minidbg {
             m_config.auto_context = on;
             return true;
         }
+        if (opt == "context-clear") {
+            bool on = false;
+            if (args.size() != 3 || !parse_bool_toggle(args[2], on)) {
+                std::cerr << "usage: set context-clear on|off\n";
+                return false;
+            }
+            m_config.context_clear = on;
+            return true;
+        }
         if (opt == "color") {
             bool on = false;
             if (args.size() != 3 || !parse_bool_toggle(args[2], on)) {
@@ -298,6 +307,7 @@ namespace minidbg {
                 return false;
             }
             m_config.color = on;
+            m_config.color_explicit = true;
             return true;
         }
         if (opt == "prompt") {
@@ -350,6 +360,8 @@ namespace minidbg {
 
     void debugger::run_interactive() {
         load_init_file();
+        if (!m_config.color_explicit && isatty(STDOUT_FILENO))
+            m_config.color = true;
         std::string history_path;
         const char *home = std::getenv("HOME");
         if (home && *home)
@@ -755,7 +767,7 @@ namespace minidbg {
         } else if (is_prefix(command, "variables")) {
             print_variables(*this);
         } else if (is_prefix(command, "vmmap")) {
-            print_vmmap(m_pid, get_pc());
+            print_vmmap(m_pid, get_pc(), m_config.color);
         } else if (command == "stepi") {
             single_step_instruction_with_breakpoint_check();
             if (!is_exited()) {

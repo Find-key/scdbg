@@ -4,7 +4,7 @@
 #include <sys/types.h>
 
 namespace minidbg {
-    void print_vmmap(pid_t pid, uint64_t pc);
+    void print_vmmap(pid_t pid, uint64_t pc, bool color = false);
 
 } // namespace minidbg
 

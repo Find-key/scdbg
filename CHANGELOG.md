@@ -8,6 +8,7 @@
 
 ### Added
 
+- **pwndbg 风格 UI 升级**：新增 `include/theme.hpp` / `src/theme.cpp`，实现全局内存权限语义着色（代码红 / 栈粉 / 堆绿 / 可写黄 / 只读蓝）、自适应终端宽度居中 Unicode 横幅、`REGISTERS` 单列望远镜展开 + 跨停点变化 `*REG` 高亮 + `EFLAGS` 标志位解码、望远镜 ASCII 字符串与 Capstone 单指令预览、`DISASM` 语法着色与条件跳转预测（`✔ JUMP TAKEN` / `✘ NOT TAKEN`）、`vmmap` 语义配色、`set context-clear on|off` 清屏重绘，以及交互 TTY 默认自动开启 `color`；新增 `phase6_pwndbg_ui`，总计 119 个集成用例。
 - **Phase 7 glibc 堆视图与 `errno`**：新增 `include/heap.hpp` / `src/heap.cpp`，实现 `heap [count]`、`tcache`（兼容 glibc 2.30–2.41 与 2.42+ `tcache_perthread_struct`，支持 safe-linking 解码与环/损坏检测）、`bins`（`tcachebins` + arena free bins + `<main_arena>` 标注）、`vis` / `vis_heap_chunks`（支持彩色分块 hex/ASCII 视图）以及 `errno`（通过 `__errno_location` GOTTPOFF + `fs_base` 动态读取）；新增集成用例 `phase7_heap_tcache_bins_vis_errno`，总计 118 个集成用例。
 - **Phase 6 命令层与上下文面板**：新增 `command_registry`（统一命令/显式别名/子命令、`help [cmd]`、linenoise Tab 补全与 `~/.scdbg_history` 持久化）、`context`（`ctx`）面板与停点自动渲染、`set`/`show` 配置（`context` / `context-sections` / `color` / `prompt` / `logging`）、`source <file>` 与交互启动自动加载 `~/.scdbginit`（或 `~/.minidbginit`）；新增单元测试与 3 个集成用例（`phase6_help_and_settings` / `phase6_context_on_stop` / `phase6_logging_and_source`），总计 117 个集成用例。
 - **Phase 5 完成**：在核心类型/表达式基础上补齐多维数组完整布局（多 `DW_TAG_subrange_type` 嵌套）、位域（DWARF3 `DW_AT_bit_offset` 与 DWARF4/5 `DW_AT_data_bit_offset` 读写、有符号扩展、`&` 取址报错）、匿名 `struct`/`union` 成员递归查找与打印，以及 inline 作用域局部变量（`dwarf_getscopes_die` 词法父链 + `DW_OP_breg*` 寄存器相对位置）；新增 `expr_multidim_array` / `expr_bitfield_anon` / `expr_inline_locals`，集成测试增至 114 个。

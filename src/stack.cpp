@@ -1,7 +1,9 @@
 #include "stack.hpp"
 
 #include "debugger.hpp"
+#include "maps.hpp"
 #include "registers.hpp"
+#include "theme.hpp"
 #include "variables.hpp"
 
 
@@ -28,82 +30,6 @@ namespace minidbg {
                 return " (cfa-" + std::to_string(-off) + ")";
             return " (cfa+" + std::to_string(off) + ")";
         }
-
-        std::string hex_str(uint64_t v) {
-            std::ostringstream os;
-            os << "0x" << std::hex << v;
-            return os.str();
-        }
-
-
-        int probe_mapping(pid_t pid, uint64_t addr) {
-            if (addr == 0 || addr >= 0x800000000000ULL)
-                return 0;
-            std::ifstream maps("/proc/" + std::to_string(pid) + "/maps");
-            std::string line;
-            while (std::getline(maps, line)) {
-                uint64_t start = 0, end = 0;
-                char perms[8] = {0};
-                if (std::sscanf(line.c_str(), "%lx-%lx %7s", &start, &end, perms) != 3)
-                    continue;
-                if (addr >= start && addr < end)
-                    return std::strchr(perms, 'x') ? 2 : 1;
-            }
-            return 0;
-        }
-
-        std::string code_symbol(debugger &dbg, uint64_t addr) {
-            const std::string name = dbg.symbolize(addr);
-            return name.empty() ? "" : "(" + name + ")";
-        }
-
-        // Raw bytes at addr as "48 8b 45 f8 ..." (8 bytes; Capstone disassembly would be a nicer follow-up).
-        std::string instr_bytes(debugger &dbg, uint64_t addr) {
-            uint64_t v = 0;
-            if (!dbg.try_read_memory(addr, v)) {
-                return "<unreadable>";
-            }
-            std::ostringstream os;
-            for (int i = 7; i >= 0; --i)
-                os << std::hex << std::setw(2) << std::setfill('0') << ((v >> (8 * i)) & 0xff)
-                   << (i ? " " : "");
-            return os.str();
-        }
-
-        std::string render_slot_value(debugger &dbg, uint64_t value) {
-            std::string out = hex_str(value);
-            int probe = probe_mapping(dbg.get_pid(), value);
-            if (probe == 0)
-                return out;
-            if (probe == 2) {
-                std::string sym = code_symbol(dbg, value);
-                out += (sym.empty() ? " " : " " + sym + " ");
-                out += "◂— " + instr_bytes(dbg, value);
-                return out;
-            }
-            uint64_t cur = value;
-            for (int depth = 0; depth < kMaxTelescopeDepth; ++depth) {
-                uint64_t next = 0;
-                if (!dbg.try_read_memory(cur, next)) {
-                    out += " —▸ <unreadable>";
-                    break;
-                }
-                int p = probe_mapping(dbg.get_pid(), next);
-                if (p == 0) {
-                    out += " ◂— " + hex_str(next);
-                    break;
-                }
-                out += " —▸ " + hex_str(next);
-                if (p == 2) {
-                    std::string sym = code_symbol(dbg, next);
-                    out += (sym.empty() ? " " : " " + sym + " ");
-                    out += "◂— " + instr_bytes(dbg, next);
-                    break;
-                }
-                cur = next;
-            }
-            return out;
-        }
     } // namespace
 
     void print_stack(debugger &dbg, int count) {
@@ -116,19 +42,24 @@ namespace minidbg {
     void print_telescope(debugger &dbg, uint64_t base, int count) {
         uint64_t rsp = get_register_value(dbg.get_target(), reg::rsp);
         uint64_t rbp = get_register_value(dbg.get_target(), reg::rbp);
+        const auto maps = read_process_maps(dbg.get_pid());
+        const bool color = dbg.config().color;
         for (int i = 0; i < count; ++i) {
             uint64_t addr = base + 8 * (uint64_t)i;
             std::ostringstream idx;
             idx << std::hex << std::setw(2) << std::setfill('0') << i << ":" << std::setw(4)
                 << (addr - base);
-            std::cout << idx.str() << "│";
+            if (color)
+                std::cout << "\033[36m" << idx.str() << "\033[0m│";
+            else
+                std::cout << idx.str() << "│";
 
             if (addr == rsp && addr == rbp) {
-                std::cout << " rbp rsp ";
+                std::cout << (color ? " \033[1;35mrbp rsp\033[0m " : " rbp rsp ");
             } else if (addr == rbp) {
-                std::cout << " rbp     ";
+                std::cout << (color ? " \033[1;35mrbp\033[0m     " : " rbp     ");
             } else if (addr == rsp) {
-                std::cout << " rsp     ";
+                std::cout << (color ? " \033[1;35mrsp\033[0m     " : " rsp     ");
             } else {
                 std::ostringstream off;
                 off << "+" << std::hex << std::setw(3) << std::setfill('0') << (addr - base);
@@ -140,7 +71,8 @@ namespace minidbg {
                 std::cout << "<invalid address>\n";
                 continue;
             }
-            std::cout << render_slot_value(dbg, value) << "\n";
+            std::cout << render_telescope_value(dbg, value, maps, color, kMaxTelescopeDepth)
+                      << "\n";
         }
         std::cout << std::dec << std::setfill(' ');
     }

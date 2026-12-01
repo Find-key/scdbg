@@ -1396,6 +1396,26 @@ def main():
         require(re.search(r"errno = 13 \(Permission denied\) @ 0x[0-9a-f]+", output) is not None,
                 "errno command failed", output)
 
+    def test_phase6_pwndbg_ui():
+        source = harness.sources["heap_demo"]
+        line = next(i for i, text in enumerate(SOURCES["heap_demo"].splitlines(), 1)
+                    if "return guard[0]" in text)
+        code, output = harness.run(harness.programs["heap_demo"], [
+            "set color on",
+            "set context-sections regs disasm stack",
+            "set context on",
+            "break %s:%d" % (source, line), "c",
+            "stepi",
+            "set context-clear on", "ctx regs",
+            "vmmap"])
+        require(code == 0, "pwndbg UI session failed", output)
+        require("─" in output and "EFLAGS" in output and "[ " in output,
+                "Unicode banner or EFLAGS decode missing", output)
+        require("*RIP" in output, "register diff highlight after stepi missing", output)
+        require("\033[2J\033[H" in output, "context-clear escape sequence missing", output)
+        require("\033[1;32m►" in output and "\033[31m" in output and "\033[35m" in output,
+                "semantic color codes missing in disasm/vmmap", output)
+
     tests = [("cfi_gdb_case_%02d" % case, lambda case=case: test_cfi_case(case)) for case in range(20)] + [
         ("cfi_finish_optimized", test_cfi_finish),
         ("cfi_next_optimized", test_cfi_next),
@@ -1420,6 +1440,7 @@ def main():
         ("phase6_context_on_stop", test_phase6_context_on_stop),
         ("phase6_logging_and_source", test_phase6_logging_and_source),
         ("phase7_heap_tcache_bins_vis_errno", test_phase7_heap_tcache_bins_vis_errno),
+        ("phase6_pwndbg_ui", test_phase6_pwndbg_ui),
         ("dwarf5_session", test_dwarf5_session),
         ("dwarf_default_session", test_dwarf_default_session),
         ("dwarf5_nopie_session", test_dwarf5_nopie_session),

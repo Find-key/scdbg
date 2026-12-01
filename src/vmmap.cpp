@@ -1,6 +1,7 @@
 #include "vmmap.hpp"
 
 #include "maps.hpp"
+#include "theme.hpp"
 
 #include <cstdio>
 #include <iomanip>
@@ -8,7 +9,7 @@
 #include <string>
 
 namespace minidbg {
-    void print_vmmap(pid_t pid, uint64_t pc) {
+    void print_vmmap(pid_t pid, uint64_t pc, bool color) {
         const auto entries = read_process_maps(pid);
         if (entries.empty()) {
             std::cerr << "cannot read /proc/" << pid << "/maps" << std::endl;
@@ -31,10 +32,17 @@ namespace minidbg {
                           static_cast<unsigned long>(entry.offset));
 
             const bool hit = entry.contains(pc);
+            const char *c = ansi_color_for_entry(entry, color);
+            const char *reset = ansi_reset(color);
 
-            std::cout << std::left << std::setw(3) << (hit ? ">" : " ") << std::setw(34) << range
-                      << std::setw(6) << entry.perms << std::setw(10) << offset << std::setw(8)
-                      << entry.dev << std::setw(8) << entry.inode << entry.path << std::endl;
+            if (color && hit)
+                std::cout << "\033[1;32m►\033[0m  ";
+            else
+                std::cout << std::left << std::setw(3) << (hit ? ">" : " ");
+
+            std::cout << c << std::left << std::setw(34) << range << std::setw(6) << entry.perms
+                      << std::setw(10) << offset << std::setw(8) << entry.dev << std::setw(8)
+                      << entry.inode << entry.path << reset << std::endl;
         }
     }
 

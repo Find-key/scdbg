@@ -31,6 +31,7 @@ add_executable(scdbg
     src/pwn.cpp
     src/registers.cpp
     src/target.cpp
+    src/theme.cpp
     src/utils.cpp
     src/vmmap.cpp
     src/symbol.cpp
