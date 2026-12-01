@@ -8,6 +8,8 @@
 
 ### Added
 
+- **Phase 6 命令层与上下文面板**：新增 `command_registry`（统一命令/显式别名/子命令、`help [cmd]`、linenoise Tab 补全与 `~/.scdbg_history` 持久化）、`context`（`ctx`）面板与停点自动渲染、`set`/`show` 配置（`context` / `context-sections` / `color` / `prompt` / `logging`）、`source <file>` 与交互启动自动加载 `~/.scdbginit`（或 `~/.minidbginit`）；新增单元测试与 3 个集成用例（`phase6_help_and_settings` / `phase6_context_on_stop` / `phase6_logging_and_source`），总计 117 个集成用例。
+- **Phase 5 完成**：在核心类型/表达式基础上补齐多维数组完整布局（多 `DW_TAG_subrange_type` 嵌套）、位域（DWARF3 `DW_AT_bit_offset` 与 DWARF4/5 `DW_AT_data_bit_offset` 读写、有符号扩展、`&` 取址报错）、匿名 `struct`/`union` 成员递归查找与打印，以及 inline 作用域局部变量（`dwarf_getscopes_die` 词法父链 + `DW_OP_breg*` 寄存器相对位置）；新增 `expr_multidim_array` / `expr_bitfield_anon` / `expr_inline_locals`，集成测试增至 114 个。
 - **Phase 5 核心**：`type_info` 类型图、`p` / `ptype` / `set`、`$reg`/变量/`*`/`&`/`.`/`->`/`[]`、基础 cast、结构体/数组/指针打印和赋值；条件断点复用表达式，`variables` 对聚合类型做类型化打印；新增 `expr_structs` / `expr_condition` 用例，总计 111 个集成用例。
 - **Phase 4 CFI**：`unwinder` 基于 libdwfl 的 `.eh_frame` / `.debug_frame`，支持信号帧、inline 帧、`-O2` / `-fomit-frame-pointer`；无 CFI 时使用有界、校验的 rbp 链 fallback。`bt` / `finish` / `next` / `frames` / `variables` 共享每停点 frame cache。新增 34 个集成用例和 `unwind_edges` 单元测试（Phase 4 后 109；Phase 5 后总计 111）。
 - **Phase 2B**：libdw/libdwfl `debug_info` 后端、DWARF2–5、共享库源码/变量、独立 debuglink/build-id 查找；公共查询数据不含第三方 DWARF 类型。新增 10 个集成用例，总计 75 个。
@@ -39,6 +41,7 @@
 
 - libelfin 仅保留 ELF reader，不再编译或链接旧 DWARF reader；系统 libdw 作为必需依赖，CI 安装 libdw-dev/libelf-dev/pkg-config。示例使用编译器默认 DWARF 版本。
 
+- `x` / `tele` / `watch` / `awatch` 的地址参数统一复用表达式引擎，支持 `&x`、`n1.next`、`arr`、`$rsp+8`。
 - 可执行文件由 `mydbg` 更名为 `scdbg`；`--version`、提示符、usage 和集成测试参数（`--scdbg`）同步更新。项目名/命名空间仍为 minidbg。
 - `symbol` 输出改为**运行时地址 + 所属模块**（例如 `printf func 0x... libc.so.6`）。
 - `bt` / `stack` 的代码指针可以显示 libc 符号（如 `_IO_printf`、`puts`、`__libc_start_main`）。

@@ -90,6 +90,72 @@ namespace minidbg {
             return true;
         }
 
+        bool read_bitfield(debugger &dbg, std::uint64_t address, std::uint32_t bit_offset,
+                           std::uint32_t bit_size, type_ptr type, std::uint64_t &out) {
+            if (bit_size == 0 || bit_size > 64 || bit_offset >= 8)
+                return false;
+            const std::size_t byte_count = (bit_offset + bit_size + 7) / 8;
+            unsigned char bytes[9]{};
+            if (byte_count > sizeof(bytes) || !dbg.read_bytes(address, bytes, byte_count))
+                return false;
+            std::uint64_t value = 0;
+            for (std::uint32_t i = 0; i < bit_size; ++i) {
+                const std::uint32_t bit_pos = bit_offset + i;
+                const std::uint64_t bit = (bytes[bit_pos / 8] >> (bit_pos % 8)) & 1U;
+                value |= bit << i;
+            }
+            auto base = underlying(type);
+            if (base && base->is_signed && bit_size < 64) {
+                const std::uint64_t sign_bit = std::uint64_t(1) << (bit_size - 1);
+                if (value & sign_bit)
+                    value |= ~((std::uint64_t(1) << bit_size) - 1);
+            }
+            out = value;
+            return true;
+        }
+
+        bool write_bitfield(debugger &dbg, std::uint64_t address, std::uint32_t bit_offset,
+                            std::uint32_t bit_size, std::uint64_t value) {
+            if (!address || bit_size == 0 || bit_size > 64 || bit_offset >= 8)
+                return false;
+            const std::size_t byte_count = (bit_offset + bit_size + 7) / 8;
+            unsigned char bytes[9]{};
+            if (byte_count > sizeof(bytes) || !dbg.read_bytes(address, bytes, byte_count))
+                return false;
+            for (std::uint32_t i = 0; i < bit_size; ++i) {
+                const std::uint32_t bit_pos = bit_offset + i;
+                const unsigned char mask = static_cast<unsigned char>(1U << (bit_pos % 8));
+                if ((value >> i) & 1U)
+                    bytes[bit_pos / 8] |= mask;
+                else
+                    bytes[bit_pos / 8] &= static_cast<unsigned char>(~mask);
+            }
+            return dbg.get_target().write_memory(address, bytes, byte_count);
+        }
+
+        bool find_member(const type_ptr &type, const std::string &name, std::uint64_t base_offset,
+                         type_member &out, std::uint64_t &out_offset, unsigned depth = 0) {
+            if (!type || depth > 16)
+                return false;
+            for (const auto &candidate : type->members) {
+                if (candidate.name == name) {
+                    out = candidate;
+                    out_offset = base_offset + candidate.offset;
+                    return true;
+                }
+                if (candidate.name.empty() && candidate.bit_size == 0) {
+                    auto sub = underlying(candidate.type);
+                    if (sub && (sub->type == type_info::kind::struct_type ||
+                                sub->type == type_info::kind::union_type)) {
+                        if (find_member(sub, name, base_offset + candidate.offset, out, out_offset,
+                                        depth + 1))
+                            return true;
+                    }
+                }
+            }
+            return false;
+        }
+
         std::string read_cstring(debugger &dbg, std::uint64_t address) {
             std::string out;
             for (int i = 0; i < 256; ++i) {
@@ -484,6 +550,10 @@ namespace minidbg {
                 if (accept("&")) {
                     auto value = parse_unary();
                     expr_value out;
+                    if (value.bit_size > 0) {
+                        m_error = "cannot take the address of a bitfield";
+                        return out;
+                    }
                     if (!value.lvalue || !value.available || value.address == 0) {
                         m_error = "cannot take the address of a non-lvalue";
                         return out;
@@ -685,17 +755,24 @@ namespace minidbg {
                     m_error = "member access on a non-struct value";
                     return {};
                 }
-                for (const auto &candidate : type->members) {
-                    if (candidate.name != name)
-                        continue;
+                type_member found;
+                std::uint64_t member_offset = 0;
+                if (find_member(type, name, 0, found, member_offset)) {
                     expr_value out;
-                    out.type = candidate.type;
-                    out.address = value.address + candidate.offset;
+                    out.type = found.type;
+                    out.address = value.address + member_offset;
+                    out.bit_size = found.bit_size;
+                    out.bit_offset = found.bit_offset;
                     out.lvalue = true;
                     out.available = value.available;
-                    if (out.available && is_scalar(out.type) &&
-                        !read_scalar(m_dbg, out.address, out.type, out.scalar))
+                    if (out.available && out.bit_size > 0) {
+                        if (!read_bitfield(m_dbg, out.address, out.bit_offset, out.bit_size,
+                                           out.type, out.scalar))
+                            out.available = false;
+                    } else if (out.available && is_scalar(out.type) &&
+                               !read_scalar(m_dbg, out.address, out.type, out.scalar)) {
                         out.available = false;
+                    }
                     return out;
                 }
                 m_error = "no member named '" + name + "'";
@@ -783,15 +860,23 @@ namespace minidbg {
                 if (!first)
                     std::cout << ", ";
                 first = false;
-                std::cout << member.name << " = ";
+                if (!member.name.empty())
+                    std::cout << member.name << " = ";
                 expr_value child;
                 child.type = member.type;
                 child.address = value.address + member.offset;
+                child.bit_size = member.bit_size;
+                child.bit_offset = member.bit_offset;
                 child.lvalue = true;
                 child.available = true;
-                if (is_scalar(member.type) &&
-                    !read_scalar(dbg, child.address, member.type, child.scalar))
+                if (child.bit_size > 0) {
+                    if (!read_bitfield(dbg, child.address, child.bit_offset, child.bit_size,
+                                       member.type, child.scalar))
+                        child.available = false;
+                } else if (is_scalar(member.type) &&
+                           !read_scalar(dbg, child.address, member.type, child.scalar)) {
                     child.available = false;
+                }
                 print_value(dbg, child, format, depth + 1);
             }
             std::cout << "}";
@@ -866,10 +951,26 @@ namespace minidbg {
         }
 
         void print_members_decl(const type_ptr &type, int indent) {
+            if (!type || indent > 32)
+                return;
             for (const auto &member : type->members) {
+                auto sub = underlying(member.type);
+                if (member.name.empty() && sub &&
+                    (sub->type == type_info::kind::struct_type ||
+                     sub->type == type_info::kind::union_type)) {
+                    std::cout << std::string(static_cast<std::size_t>(indent), ' ')
+                              << (sub->type == type_info::kind::union_type ? "union" : "struct")
+                              << " {\n";
+                    print_members_decl(sub, indent + 4);
+                    std::cout << std::string(static_cast<std::size_t>(indent), ' ') << "};\n";
+                    continue;
+                }
                 std::cout << std::string(static_cast<std::size_t>(indent), ' ')
                           << (member.type ? member.type->name : std::string("?")) << " "
-                          << member.name << ";\n";
+                          << member.name;
+                if (member.bit_size > 0)
+                    std::cout << " : " << member.bit_size;
+                std::cout << ";\n";
             }
         }
     } // namespace
@@ -914,6 +1015,11 @@ namespace minidbg {
         if (lhs.register_value) {
             if (!dbg.get_target().write_register(lhs.register_id, rhs.scalar)) {
                 error = "cannot write register";
+                return false;
+            }
+        } else if (lhs.bit_size > 0) {
+            if (!write_bitfield(dbg, lhs.address, lhs.bit_offset, lhs.bit_size, rhs.scalar)) {
+                error = "cannot write target memory";
                 return false;
             }
         } else {

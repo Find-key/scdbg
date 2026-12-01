@@ -15,6 +15,8 @@ namespace minidbg {
         std::shared_ptr<type_info> type;
         std::uint64_t scalar{0};
         std::uint64_t address{0};
+        std::uint32_t bit_size{0};
+        std::uint32_t bit_offset{0};
         bool lvalue{false};
         bool register_value{false};
         bool available{false};

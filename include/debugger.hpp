@@ -2,6 +2,8 @@
 #define MINIDBG_DEBUGGER_HPP
 
 #include "breakpoint.hpp"
+#include "command.hpp"
+#include "context.hpp"
 #include "module.hpp"
 #include "symbol.hpp"
 #include "target.hpp"
@@ -33,6 +35,10 @@ namespace minidbg {
         bool execute_command(const std::string &line);
         bool finish_command_input();
         bool handle_command(const std::string &line);
+        bool source_file(const std::string &path);
+        std::vector<std::string> complete_line(const std::string &line) const;
+        std::string prompt_string() const;
+        const debugger_config &config() const { return m_config; }
 
         void continue_execution();
 
@@ -127,6 +133,12 @@ namespace minidbg {
         void ensure_loader_breakpoint();
         void process_breakpoint_hits(const std::vector<int> &ids, std::uintptr_t pc, bool watch);
         void resume_execution(signal_delivery delivery);
+        void on_stop();
+        bool configure_setting(const std::vector<std::string> &args);
+        bool set_logging(bool enable);
+        void load_init_file();
+
+        struct log_sink;
 
         std::string m_prog_name;
         std::unique_ptr<target> m_target;
@@ -159,6 +171,11 @@ namespace minidbg {
         stop_event m_last_stop;
         unwind_result m_frame_cache;
         bool m_frames_valid{false};
+
+        command_registry m_commands;
+        debugger_config m_config;
+        std::unique_ptr<log_sink> m_log_sink;
+        int m_source_depth{0};
     };
 } // namespace minidbg
 

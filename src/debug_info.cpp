@@ -108,6 +108,17 @@ namespace minidbg {
                        ops[0].number <= std::numeric_limits<unsigned>::max()) {
                 out.regnum = static_cast<unsigned>(ops[0].number);
                 out.kind = location::reg;
+            } else if (count == 1 && atom >= DW_OP_breg0 && atom <= DW_OP_breg31) {
+                out.regnum = atom - DW_OP_breg0;
+                out.reg_offset = static_cast<int64_t>(ops[0].number);
+                out.reg_relative = true;
+                out.kind = location::memory;
+            } else if (count == 1 && atom == DW_OP_bregx &&
+                       ops[0].number <= std::numeric_limits<unsigned>::max()) {
+                out.regnum = static_cast<unsigned>(ops[0].number);
+                out.reg_offset = static_cast<int64_t>(ops[0].number2);
+                out.reg_relative = true;
+                out.kind = location::memory;
             } else if (count == 1 && atom == DW_OP_addr) {
                 out.address = ops[0].number;
                 out.relocate = true;
@@ -136,6 +147,17 @@ namespace minidbg {
                            atom == DW_OP_const4u || atom == DW_OP_const4s ||
                            atom == DW_OP_const8u || atom == DW_OP_const8s) {
                     out.value = ops[0].number;
+                    out.kind = location::immediate;
+                } else if (atom >= DW_OP_breg0 && atom <= DW_OP_breg31) {
+                    out.regnum = atom - DW_OP_breg0;
+                    out.reg_offset = static_cast<int64_t>(ops[0].number);
+                    out.reg_relative = true;
+                    out.kind = location::immediate;
+                } else if (atom == DW_OP_bregx &&
+                           ops[0].number <= std::numeric_limits<unsigned>::max()) {
+                    out.regnum = static_cast<unsigned>(ops[0].number);
+                    out.reg_offset = static_cast<int64_t>(ops[0].number2);
+                    out.reg_relative = true;
                     out.kind = location::immediate;
                 }
             }
@@ -375,32 +397,36 @@ namespace minidbg {
             case DW_TAG_array_type: {
                 info->type = type_info::kind::array;
                 Dwarf_Die target;
+                std::shared_ptr<type_info> elem;
                 if (referenced_type(target))
-                    info->target = resolve_type(target, depth + 1);
-                std::uint64_t count = 0;
+                    elem = resolve_type(target, depth + 1);
+                std::vector<std::uint64_t> dims;
                 Dwarf_Die child;
                 if (dwarf_child(&die, &child) == 0) {
                     do {
                         if (dwarf_tag(&child) == DW_TAG_subrange_type) {
+                            std::uint64_t dim = 0;
                             Dwarf_Attribute attr;
                             Dwarf_Word value = 0;
                             auto *count_attr =
                                 dwarf_attr_integrate(&child, DW_AT_count, &attr);
                             if (count_attr && dwarf_formudata(count_attr, &value) == 0) {
-                                count = value;
+                                dim = value;
                             } else {
+                                Dwarf_Attribute upper_buf;
+                                Dwarf_Attribute lower_buf;
                                 auto *upper_attr =
-                                    dwarf_attr_integrate(&child, DW_AT_upper_bound, &attr);
+                                    dwarf_attr_integrate(&child, DW_AT_upper_bound, &upper_buf);
                                 Dwarf_Word lower = 0;
                                 auto *lower_attr =
-                                    dwarf_attr_integrate(&child, DW_AT_lower_bound, &attr);
+                                    dwarf_attr_integrate(&child, DW_AT_lower_bound, &lower_buf);
                                 if (lower_attr)
                                     dwarf_formudata(lower_attr, &lower);
                                 if (upper_attr && dwarf_formudata(upper_attr, &value) == 0 &&
                                     value >= lower)
-                                    count = value - lower + 1;
+                                    dim = value - lower + 1;
                             }
-                            break;
+                            dims.push_back(dim);
                         }
                         Dwarf_Die sibling;
                         if (dwarf_siblingof(&child, &sibling) != 0 ||
@@ -409,14 +435,38 @@ namespace minidbg {
                         child = sibling;
                     } while (true);
                 }
-                if (count == 0 && info->target && info->target->size &&
-                    info->size >= info->target->size)
-                    count = info->size / info->target->size;
-                info->count = count;
+                if (dims.empty()) {
+                    std::uint64_t count = 0;
+                    if (elem && elem->size && info->size >= elem->size)
+                        count = info->size / elem->size;
+                    dims.push_back(count);
+                } else if (dims.size() == 1 && dims[0] == 0 && elem && elem->size &&
+                           info->size >= elem->size) {
+                    dims[0] = info->size / elem->size;
+                }
+                const std::string base_name = elem ? elem->name : std::string("?");
+                auto build_array_name = [&](std::size_t from) {
+                    std::string out = base_name + " ";
+                    for (std::size_t i = from; i < dims.size(); ++i)
+                        out += "[" + std::to_string(dims[i]) + "]";
+                    return out;
+                };
+                std::shared_ptr<type_info> current = elem;
+                for (std::size_t i = dims.size(); i > 1; --i) {
+                    auto sub = std::make_shared<type_info>();
+                    sub->type = type_info::kind::array;
+                    sub->target = current;
+                    sub->count = dims[i - 1];
+                    if (current)
+                        sub->size = current->size * static_cast<std::size_t>(sub->count);
+                    sub->name = build_array_name(i - 1);
+                    current = std::move(sub);
+                }
+                info->target = current;
+                info->count = dims[0];
                 if (info->target)
-                    info->size = info->target->size * static_cast<std::size_t>(count);
-                info->name = (info->target ? info->target->name : std::string("?")) +
-                             " [" + std::to_string(count) + "]";
+                    info->size = info->target->size * static_cast<std::size_t>(info->count);
+                info->name = build_array_name(0);
                 break;
             }
             case DW_TAG_structure_type:
@@ -451,27 +501,72 @@ namespace minidbg {
                                     member_offset = ops[0].number;
                             }
                         }
-                        // Bitfields need bit-level extraction; skip them for now.
-                        Dwarf_Attribute bit_attr;
-                        if (dwarf_attr_integrate(&child, DW_AT_bit_size, &bit_attr) ||
-                            dwarf_attr_integrate(&child, DW_AT_data_bit_offset, &bit_attr)) {
-                            Dwarf_Die sibling;
-                            if (dwarf_siblingof(&child, &sibling) != 0 ||
-                                sibling.addr == child.addr)
-                                break;
-                            child = sibling;
-                            continue;
-                        }
                         type_member member;
                         member.name = attribute_string(child, DW_AT_name);
                         member.offset = member_offset;
                         Dwarf_Attribute type_attr;
                         Dwarf_Die member_type;
                         auto *ref = dwarf_attr_integrate(&child, DW_AT_type, &type_attr);
-                        if (!member.name.empty() && ref &&
-                            dwarf_formref_die(ref, &member_type)) {
+                        if (ref && dwarf_formref_die(ref, &member_type))
                             member.type = resolve_type(member_type, depth + 1);
-                            info->members.push_back(std::move(member));
+
+                        bool valid_member = member.type != nullptr;
+                        Dwarf_Attribute bit_size_attr;
+                        auto *bit_size_found =
+                            dwarf_attr_integrate(&child, DW_AT_bit_size, &bit_size_attr);
+                        Dwarf_Attribute data_bit_off_attr;
+                        auto *data_bit_off_found =
+                            dwarf_attr_integrate(&child, DW_AT_data_bit_offset, &data_bit_off_attr);
+                        Dwarf_Attribute bit_off_attr;
+                        auto *bit_off_found =
+                            dwarf_attr_integrate(&child, DW_AT_bit_offset, &bit_off_attr);
+                        if (valid_member && (bit_size_found || data_bit_off_found || bit_off_found)) {
+                            Dwarf_Word bsize = 0;
+                            if (!bit_size_found || dwarf_formudata(bit_size_found, &bsize) != 0 ||
+                                bsize == 0 || bsize > 64) {
+                                valid_member = false;
+                            } else if (data_bit_off_found) {
+                                Dwarf_Word total_bits = 0;
+                                if (dwarf_formudata(data_bit_off_found, &total_bits) == 0) {
+                                    member.offset = total_bits / 8;
+                                    member.bit_offset = static_cast<std::uint32_t>(total_bits % 8);
+                                    member.bit_size = static_cast<std::uint32_t>(bsize);
+                                } else {
+                                    valid_member = false;
+                                }
+                            } else if (bit_off_found) {
+                                Dwarf_Word boff_msb = 0;
+                                const int child_bytes = dwarf_bytesize(&child);
+                                std::uint64_t storage_bytes =
+                                    child_bytes > 0 ? static_cast<std::uint64_t>(child_bytes)
+                                                    : (member.type->size ? member.type->size : 4);
+                                const std::uint64_t storage_bits = storage_bytes * 8;
+                                if (dwarf_formudata(bit_off_found, &boff_msb) == 0 &&
+                                    boff_msb + bsize <= storage_bits) {
+                                    const std::uint64_t total_bits =
+                                        member_offset * 8 + (storage_bits - boff_msb - bsize);
+                                    member.offset = total_bits / 8;
+                                    member.bit_offset = static_cast<std::uint32_t>(total_bits % 8);
+                                    member.bit_size = static_cast<std::uint32_t>(bsize);
+                                } else {
+                                    valid_member = false;
+                                }
+                            } else {
+                                valid_member = false;
+                            }
+                        }
+
+                        if (valid_member) {
+                            auto unwrapped = member.type;
+                            while (unwrapped && unwrapped->type == type_info::kind::alias &&
+                                   unwrapped->target)
+                                unwrapped = unwrapped->target;
+                            const bool is_anon_aggregate =
+                                member.name.empty() && member.bit_size == 0 && unwrapped &&
+                                (unwrapped->type == type_info::kind::struct_type ||
+                                 unwrapped->type == type_info::kind::union_type);
+                            if (!member.name.empty() || is_anon_aggregate)
+                                info->members.push_back(std::move(member));
                         }
                         Dwarf_Die sibling;
                         if (dwarf_siblingof(&child, &sibling) != 0 ||
@@ -816,11 +911,25 @@ namespace minidbg {
         std::set<std::string> names;
         auto frame_base_kind = this->frame_base(link_pc).type;
         if (count > 0) {
-            for (int i = 0; i < count; ++i)
-                m_impl->scope_variables(raw_scopes[i], link_pc, frame_base, frame_base_kind, names, result);
-        } else {
-            m_impl->scope_variables(record->die, link_pc, frame_base, frame_base_kind, names, result);
+            // Recover lexical parents (including enclosing inline instances)
+            // because dwarf_getscopes may omit intermediate inline scopes.
+            Dwarf_Die *raw_parents = nullptr;
+            int parent_count = dwarf_getscopes_die(&raw_scopes[0], &raw_parents);
+            std::unique_ptr<Dwarf_Die, decltype(&std::free)> parents(raw_parents, &std::free);
+            auto *chain = parent_count > 0 ? raw_parents : raw_scopes;
+            int chain_count = parent_count > 0 ? parent_count : count;
+            for (int i = 0; i < chain_count; ++i) {
+                const int tag = dwarf_tag(&chain[i]);
+                if ((tag == DW_TAG_inlined_subroutine || tag == DW_TAG_lexical_block) &&
+                    dwarf_haspc(&chain[i], link_pc) != 1)
+                    continue;
+                m_impl->scope_variables(chain[i], link_pc, frame_base, frame_base_kind, names,
+                                        result);
             }
+        } else {
+            m_impl->scope_variables(record->die, link_pc, frame_base, frame_base_kind, names,
+                                    result);
+        }
         // Some producers omit the CU from an inline scope chain.
         m_impl->scope_variables(cu, link_pc, frame_base, frame_base_kind, names, result);
         return result;

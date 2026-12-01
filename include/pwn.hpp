@@ -1,13 +1,15 @@
 #ifndef MINIDBG_PWN_HPP
 #define MINIDBG_PWN_HPP
 
+#include <cstdint>
 #include <string>
 
 namespace minidbg {
     class debugger;
 
-    // x/<count><size><format> <address>，地址支持 0x... 和 $reg(+offset)。
+    // x/<count><size><format> <expr>，地址支持表达式、0x...、$reg(+offset)。
     void print_examine(debugger &dbg, const std::string &spec, const std::string &address);
+    bool resolve_address(debugger &dbg, const std::string &text, std::uint64_t &out);
 
     // nearpc / disassemble：从 PC 或指定地址/符号开始反汇编。
     void print_nearpc(debugger &dbg, int count, const std::string &address);

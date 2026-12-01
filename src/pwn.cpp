@@ -1,5 +1,7 @@
 #include "pwn.hpp"
 
+#include "expr.hpp"
+
 #include "debugger.hpp"
 #include "disasm.hpp"
 #include "registers.hpp"
@@ -83,31 +85,34 @@ namespace minidbg {
 
         bool evaluate_address(debugger &dbg, const std::string &token, std::uint64_t &out) {
             const std::string text = trim(token);
-            if (text.empty()) {
+            if (text.empty())
                 return false;
-            }
 
-            if (text[0] == '$') {
-                const std::size_t split = text.find_first_of("+-", 1);
-                const std::string name =
-                    split == std::string::npos ? text.substr(1) : text.substr(1, split - 1);
-                reg r;
-                if (!find_register(name, r)) {
-                    return false;
-                }
-                std::uint64_t value = get_register_value(dbg.get_target(), r);
-                if (split != std::string::npos) {
-                    std::uint64_t offset = 0;
-                    if (!parse_u64(text.substr(split + 1), offset)) {
-                        return false;
-                    }
-                    value = text[split] == '-' ? value - offset : value + offset;
-                }
-                out = value;
+            expr_value value;
+            std::string error;
+            if (evaluate_expression(dbg, text, value, error) && value.available) {
+                auto type = value.type;
+                while (type && type->type == type_info::kind::alias && type->target)
+                    type = type->target;
+                if (type && (type->type == type_info::kind::array ||
+                             type->type == type_info::kind::struct_type ||
+                             type->type == type_info::kind::union_type) &&
+                    value.address != 0)
+                    out = value.address;
+                else
+                    out = value.scalar;
                 return true;
             }
 
-            return parse_u64(text, out);
+            for (const auto &symbol : dbg.lookup_symbol(text)) {
+                if (symbol.addr != 0 &&
+                    (symbol.type == symbol_type::func || symbol.type == symbol_type::object ||
+                     symbol.type == symbol_type::notype)) {
+                    out = symbol.addr;
+                    return true;
+                }
+            }
+            return false;
         }
 
         bool read_le(debugger &dbg, std::uint64_t addr, std::size_t size, std::uint64_t &value) {
@@ -232,35 +237,8 @@ namespace minidbg {
             return true;
         }
 
-        bool looks_like_address(const std::string &text) {
-            if (text.empty()) {
-                return false;
-            }
-            if (text[0] == '$') {
-                return true;
-            }
-            if (text.size() > 1 && text[0] == '0' && (text[1] == 'x' || text[1] == 'X')) {
-                return true;
-            }
-            return std::isdigit(static_cast<unsigned char>(text[0])) != 0;
-        }
-
         bool resolve_target(debugger &dbg, const std::string &token, std::uint64_t &address) {
-            if (token.empty()) {
-                return false;
-            }
-            if (looks_like_address(token)) {
-                return evaluate_address(dbg, token, address);
-            }
-            const auto symbols = dbg.lookup_symbol(token);
-            for (const auto &symbol : symbols) {
-                if ((symbol.type == symbol_type::func || symbol.type == symbol_type::notype) &&
-                    symbol.addr != 0) {
-                    address = symbol.addr;
-                    return true;
-                }
-            }
-            return false;
+            return !token.empty() && evaluate_address(dbg, token, address);
         }
 
         void print_disassembly(debugger &dbg, std::uint64_t start, std::size_t count) {
@@ -347,6 +325,10 @@ namespace minidbg {
             std::cerr << "usage: " << usage << "\n";
         }
     } // namespace
+
+    bool resolve_address(debugger &dbg, const std::string &text, std::uint64_t &out) {
+        return evaluate_address(dbg, text, out);
+    }
 
     void print_examine(debugger &dbg, const std::string &spec, const std::string &address) {
         examine_spec format;

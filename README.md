@@ -33,7 +33,7 @@ minidbg 是一个面向 Linux x86-64 的轻量级命令行调试器，基于 Lin
 - **CFI 栈展开**：基于 libdwfl 的 `.eh_frame` / `.debug_frame`，支持 `-O2` / `-fomit-frame-pointer`、信号帧与 inline 帧；无 CFI 时回退到有界、校验的 rbp 链，并标记 `[frame-pointer fallback]`
 - **类型/表达式**：`p` / `p/x` / `p/d` / `p/s`、`ptype`、`set`；支持 `$reg`、局部/全局变量、`*`、`&`、`.`、`->`、`[]`、基础类型 cast 和结构体/数组/指针打印
 - pwn 常用视图：
-  - `x/<count><size><format> <addr>`：内存查看，支持 `$reg+offset`、`b/h/w/g` 大小、`x/d/u/o/t/c/s/i` 格式
+  - `x/<count><size><format> <expr>`：内存查看，地址可以是表达式（`$rsp+8`、`&x`、`n1.next`、`arr`），大小 `b/h/w/g`，格式 `x/d/u/o/t/c/s/i`
   - `search <value|"string">`（`find`）：在可读映射中搜索数值或字符串
   - `got` / `plt`：解析 `.rela.plt` + `.dynsym`，显示 GOT 当前值、解析后的 libc 地址和 PLT 入口
   - `checksec`：PIE / NX / RELRO / Canary / Fortify
@@ -87,7 +87,7 @@ ctest --test-dir build --output-on-failure
 测试包含：
 
 - `unit`：命令行解析 / 字符串工具 / LEB128 的单元测试；
-- `integration`：111 个用例，编译一组测试目标（PIE / 非 PIE / DWARF4 / DWARF5 / CFI / 无调试信息 / 崩溃 / 参数传递 / attach / 信号 / 反汇编 / GOT / checksec），用 `--batch` 驱动调试器并断言输出。
+- `integration`：117 个用例，编译一组测试目标（PIE / 非 PIE / DWARF3 / DWARF4 / DWARF5 / CFI / 无调试信息 / 崩溃 / 参数传递 / attach / 信号 / 反汇编 / GOT / checksec / 表达式与类型 / Phase 6 命令层与 context），用 `--batch` 驱动调试器并断言输出。
 
 也可以单独运行集成测试和 Ctrl-C pty 测试：
 
@@ -207,14 +207,14 @@ Process 1234 exited with code 0
 | `ignore <id> <n>` | 忽略后续 n 次命中；命中计数仍递增 | `ignore 1 2` |
 | `condition <id> [expr]` | 设置表达式条件；省略 expr 清除 | `condition 1 $rdi == 3`、`condition 2 n->val == 1` |
 | `commands <id> [cmd; ...]` | 设置命中命令；多行模式用 `end` 结束 | `commands 1 silent; printf "hit\n"; continue` |
-| `watch <addr> [size]` | 硬件写监视点，size 为 1/2/4/8，默认 8 | `watch 0x404020 4` |
-| `awatch <addr> [size]` | 硬件读写监视点；x86 无独立的只读监视模式 | `awatch 0x404020 4` |
+| `watch <expr> [size]` | 硬件写监视点，地址支持表达式，size 为 1/2/4/8，默认 8 | `watch &x 4` |
+| `awatch <expr> [size]` | 硬件读写监视点；x86 无独立的只读监视模式 | `awatch &x 4` |
 | `register dump`               | 打印全部寄存器                                       | `register dump`                      |
 | `register read <reg>`         | 读取指定寄存器                                       | `register read rip`                  |
 | `register write <reg> <val>`  | 修改指定寄存器                                       | `register write rip 0x555555555149`  |
 | `memory read <addr>`          | 读取指定地址处的 8 字节内存                          | `memory read 0x400000`               |
 | `memory write <addr> <val>`   | 向指定地址写入 8 字节数据                            | `memory write 0x400000 0x1234`       |
-| `x/<count><size><format> <addr>` | 内存查看；地址支持 `$reg±offset`，大小 `b/h/w/g`，格式 `x/d/u/o/t/c/s/i` | `x/16gx $rsp`                        |
+| `x/<count><size><format> <expr>` | 内存查看；地址支持表达式、`$reg±offset`，大小 `b/h/w/g`，格式 `x/d/u/o/t/c/s/i` | `x/1gx &x`、`x/16gx $rsp` |
 | `search <value or "string">` (`find`) | 在可读映射中搜索 8 字节数值或字符串          | `search "/bin/sh"`                   |
 | `nearpc [count] [addr]`       | 从 PC（或指定地址/符号）开始反汇编，带源码行与 `->` 当前指令 | `nearpc 10`                          |
 | `disassemble <target> [count]` (`disas`, `dis`) | 从地址或函数名开始反汇编 | `disassemble main 12`                |
@@ -235,7 +235,7 @@ Process 1234 exited with code 0
 | `ptype <expr\|type>`         | 打印表达式类型或类型声明 | `ptype n1`、`ptype struct node` |
 | `set <lvalue> = <expr>`       | 给变量/成员/数组元素/寄存器赋值 | `set x = 99`、`set $rax = 1` |
 | `stack` (`sta`)               | pwndbg 风格栈视图：从 rsp 起每 8 字节一行，指针望远镜解引用（—▸），代码指针标注 (func+off) 与指令字节 | `stack`                              |
-| `tele <addr> [count]`         | 望远镜式查看任意地址起的内存（默认 16 行），指针自动解引用 | `tele 0x7fffffffe000 8`               |
+| `tele <expr> [count]`         | 望远镜式查看表达式地址起的内存（默认 16 行），指针自动解引用 | `tele &x 8`、`tele 0x7fffffffe000` |
 | `frames`                      | 逐帧打印调用栈详情：函数、pc、rbp、CFA、返回地址、帧大小、inline 链与局部变量（CFI + fallback） | `frames`                             |
 | `help` (`h`)                  | 打印命令列表                                         | `help`                               |
 | `quit` (`q`)                  | 退出调试器（Ctrl-D 同样可用）                        | `quit`                               |
@@ -378,10 +378,16 @@ minidbg/
 
 测试矩阵包含 20 个与 gdb 对照的 CFI 用例（O0/O2、PIE/non-PIE、有无帧指针）、`finish` / `next` 递归、信号帧、inline、stripped `.eh_frame`、无 CFI fallback 和 frame cache 失效。
 
-### 类型与表达式（Phase 5 核心）
+### 类型与表达式（Phase 5）
 
-`p` / `ptype` / `set` 使用 libdw 的纯数据类型图：基础类型、指针、数组、结构体/联合、typedef、const/volatile 和 enum。表达式支持 `$reg`、变量、`*`、`&`、`.`、`->`、`[]`、基础 cast 以及指针加减；结构体/数组会递归打印，`p/s` 读取 C 字符串。
+`p` / `ptype` / `set` 使用 libdw 的纯数据类型图：基础类型、指针、一维与多维数组、结构体/联合（含位域与匿名 struct/union 成员）、typedef、const/volatile 和 enum。表达式支持 `$reg`、局部/全局/inline 作用域变量、`*`、`&`、`.`、`->`、`[]`、基础 cast 以及指针加减；结构体/数组会递归打印，`p/s` 读取 C 字符串。
 
-`set` 支持标量变量、结构体成员、数组元素、解引用左值和 `$reg`；赋值后会让 frame cache 失效。当前仍不支持函数调用、位域/匿名成员、多维数组完整布局和 inline 局部变量。
+`set` 支持标量变量、结构体成员（含位域与匿名成员）、多维数组元素、解引用左值和 `$reg`；赋值后会让 frame cache 失效；对位域取地址 `&` 会明确报错。当前仍不支持函数调用与复杂 C++ 模板名表达式。
+
+### 命令层与上下文面板（Phase 6）
+
+- **命令注册表与补全**：`command_registry` 统一管理所有命令、显式别名与子命令；`help [cmd]` 支持按命令或别名查详情；交互模式下通过 linenoise 提供命令/子命令/符号 Tab 补全，并将历史持久化到 `~/.scdbg_history`。
+- **配置与脚本**：`set context on|off`、`set context-sections <regs|disasm|source|stack|backtrace ...>`、`set color on|off`、`set prompt default|status`、`set logging on|off` / `set logging file <path>`，可通过 `show [option]` 查看；`source <file>` 执行脚本文件，交互启动时自动加载 `~/.scdbginit`（或 `~/.minidbginit`）。
+- **Context 面板**：`context`（`ctx`）按需渲染寄存器、反汇编、源码、栈与回溯；开启 `set context on` 后在每次停点自动渲染。
 
 若用户环境设置了 `DEBUGINFOD_URLS`，libdwfl 会按该设置查找远程调试文件，首次查询可能等待网络。仅使用本地文件时可用 `DEBUGINFOD_URLS= ./build/scdbg ...`；回归测试清空该变量以避免网络影响。大型系统调试文件的首次索引也会增加启动时间。C++ 复杂名称含空格时仍受现有命令分词器限制，可用 linkage name。

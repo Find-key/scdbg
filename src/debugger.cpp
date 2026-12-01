@@ -56,81 +56,75 @@ namespace minidbg {
             return std::isdigit(static_cast<unsigned char>(s[0])) != 0;
         }
 
-        std::string canonical_command(const std::string &command) {
-            // 显式别名，避免 is_prefix 对 bt / vars / si 的误判。
-            if (command == "l")
-                return "list";
-            if (command == "bt")
-                return "backtrace";
-            if (command == "vars")
-                return "variables";
-            if (command == "s")
-                return "step";
-            if (command == "si")
-                return "stepi";
-            if (command == "q")
-                return "quit";
-            if (command == "h")
-                return "help";
-            if (command == "np")
-                return "nearpc";
-            if (command == "find")
-                return "search";
-            return command;
+        debugger *g_completion_debugger = nullptr;
+
+        void completion_callback(const char *buf, linenoiseCompletions *lc) {
+            if (!g_completion_debugger || !buf)
+                return;
+            for (const auto &candidate : g_completion_debugger->complete_line(buf))
+                linenoiseAddCompletion(lc, candidate.c_str());
         }
 
-        void print_help() {
-            std::cout
-                << "Commands:\n"
-                << "  continue (c)                         Continue until breakpoint or exit\n"
-                << "  break (b) <addr|*addr|func|file:line>  Set a software breakpoint\n"
-                << "  info breakpoints (info b)             List IDs, locations, hits and pending symbols\n"
-                << "  info sharedlibrary                   List loaded ELF modules and load biases\n"
-                << "  info line [address]                  Show source location at runtime address or PC\n"
-                << "  list (l) [address]                   List source around runtime address or PC\n"
-                << "  delete <id>                          Remove a breakpoint or watchpoint\n"
-                << "  disable <id> | enable <id>            Disable or enable a breakpoint\n"
-                << "  ignore <id> <n>                       Skip the next n hits\n"
-                << "  condition <id> [$reg OP value]        Set/clear unsigned register comparison\n"
-                << "  commands <id> [cmd; ...]              silent / printf \"text\" / continue; multiline ends with end\n"
-                << "  watch <addr> [size]                   Hardware write watchpoint (size 1/2/4/8, default 8)\n"
-                << "  awatch <addr> [size]                  Hardware read/write watchpoint\n"
-                << "  step (s)                             Source-level step in\n"
-                << "  stepi (si)                           Single-step one instruction\n"
-                << "  next (n)                             Step over a call\n"
-                << "  finish (fin)                         Step out of current function\n"
-                << "  register dump                        Dump all registers\n"
-                << "  register read <reg>                  Read a register\n"
-                << "  register write <reg> <value>         Write a register\n"
-                << "  memory read <addr>                   Read 8 bytes\n"
-                << "  memory write <addr> <value>          Write 8 bytes\n"
-                << "  vmmap                                Show /proc/<pid>/maps\n"
-                << "  symbol <name>                        Look up an ELF symbol\n"
-                << "  backtrace (bt)                       Walk the rbp chain\n"
-                << "  variables (v, vars)                  Show local variables\n"
-                << "  p/<fmt> <expr>                       Print value (fmt x/d/u/c/s), e.g. p *ptr, p arr[1]\n"
-                << "  ptype <expr|type>                    Show a value/type declaration\n"
-                << "  set <lvalue> = <expr>                Assign to a variable, member, array element or register\n"
-                << "  frames                               Detailed frame view\n"
-                << "  stack (sta) [count]                  pwndbg-style stack dump\n"
-                << "  tele <addr> [count]                  Telescope memory view\n"
-                << "  x/<n><size><fmt> <addr>              Examine memory (e.g. x/16gx $rsp)\n"
-                << "  search <value|\"string\"> (find)     Search readable memory\n"
-                << "  nearpc [count] [addr]                Disassemble from PC (default 10)\n"
-                << "  disassemble [addr|symbol] [count]    Disassemble from an address or function\n"
-                << "  got                                  Show GOT entries and resolved addresses\n"
-                << "  plt                                  Show PLT stubs\n"
-                << "  checksec                             PIE / NX / RELRO / Canary / Fortify\n"
-                << "  detach                               Detach from the inferior\n"
-                << "  signal <n>                           Continue and deliver signal n\n"
-                << "  help (h)                             Show this help\n"
-                << "  quit (q)                             Quit (Ctrl-D also works)\n";
+        class tee_streambuf : public std::streambuf {
+        public:
+            tee_streambuf(std::streambuf *primary, std::streambuf *secondary)
+                : m_primary{primary}, m_secondary{secondary} {}
+
+        protected:
+            int overflow(int c) override {
+                if (c == EOF)
+                    return !EOF;
+                const int r1 = m_primary ? m_primary->sputc(static_cast<char>(c)) : c;
+                const int r2 = m_secondary ? m_secondary->sputc(static_cast<char>(c)) : c;
+                return (r1 == EOF || r2 == EOF) ? EOF : c;
+            }
+
+            int sync() override {
+                const int r1 = m_primary ? m_primary->pubsync() : 0;
+                const int r2 = m_secondary ? m_secondary->pubsync() : 0;
+                return (r1 == 0 && r2 == 0) ? 0 : -1;
+            }
+
+        private:
+            std::streambuf *m_primary;
+            std::streambuf *m_secondary;
+        };
+
+        bool parse_bool_toggle(const std::string &text, bool &out) {
+            if (text == "on" || text == "true" || text == "1") {
+                out = true;
+                return true;
+            }
+            if (text == "off" || text == "false" || text == "0") {
+                out = false;
+                return true;
+            }
+            return false;
+        }
+
+        bool is_setting_keyword(const std::string &word) {
+            return word == "context" || word == "context-sections" || word == "color" ||
+                   word == "prompt" || word == "logging";
         }
     } // namespace
 
+    struct debugger::log_sink {
+        std::ofstream file;
+        std::streambuf *original{nullptr};
+        std::unique_ptr<tee_streambuf> tee;
+
+        ~log_sink() {
+            if (original) {
+                std::cout.flush();
+                std::cout.rdbuf(original);
+            }
+        }
+    };
+
     debugger::debugger(std::string prog_name, std::unique_ptr<target> t, bool attached)
         : m_prog_name{std::move(prog_name)}, m_target{std::move(t)},
-          m_pid{m_target ? m_target->pid() : -1}, m_breakpoints{checked_target(m_target.get())}, m_attached{attached} {
+          m_pid{m_target ? m_target->pid() : -1}, m_breakpoints{checked_target(m_target.get())},
+          m_attached{attached}, m_commands{default_command_registry()} {
         if (!m_target) {
             throw std::runtime_error("debugger requires a target");
         }
@@ -153,6 +147,7 @@ namespace minidbg {
     }
 
     debugger::~debugger() {
+        m_log_sink.reset();
         try { terminate_inferior(); }
         catch (const std::exception &e) {
             std::cerr << "warning: target cleanup failed: " << e.what() << "\n";
@@ -191,11 +186,185 @@ namespace minidbg {
         }
     }
 
+    std::string debugger::prompt_string() const {
+        if (!m_config.status_prompt)
+            return "scdbg> ";
+        if (m_detached)
+            return "(scdbg) [detached] ";
+        if (m_exited)
+            return "(scdbg) [exited] ";
+        return "(scdbg) [stopped] ";
+    }
+
+    std::vector<std::string> debugger::complete_line(const std::string &line) const {
+        std::vector<std::string> syms;
+        for (const auto &sec : m_elf.sections()) {
+            const auto t = sec.get_hdr().type;
+            if (t != elf::sht::symtab && t != elf::sht::dynsym)
+                continue;
+            for (const auto &sym : sec.as_symtab()) {
+                const auto name = sym.get_name();
+                if (!name.empty())
+                    syms.push_back(name);
+            }
+        }
+        return m_commands.complete(line, syms);
+    }
+
+    bool debugger::source_file(const std::string &path) {
+        if (m_source_depth >= 8) {
+            std::cerr << "error: maximum source nesting depth exceeded\n";
+            return false;
+        }
+        std::ifstream input(path);
+        if (!input) {
+            std::cerr << "error: cannot open script file '" << path << "'\n";
+            return false;
+        }
+        ++m_source_depth;
+        bool ok = true;
+        std::string line;
+        while (!m_quit && std::getline(input, line)) {
+            const std::string trimmed = trim(line);
+            if (trimmed.empty() || trimmed[0] == '#')
+                continue;
+            if (!execute_command(trimmed))
+                ok = false;
+        }
+        --m_source_depth;
+        return ok;
+    }
+
+    void debugger::load_init_file() {
+        const char *home = std::getenv("HOME");
+        if (!home || !*home)
+            return;
+        const std::string candidates[] = {
+            std::string(home) + "/.scdbginit",
+            std::string(home) + "/.minidbginit",
+        };
+        for (const auto &path : candidates) {
+            std::ifstream probe(path);
+            if (probe.good()) {
+                probe.close();
+                source_file(path);
+                break;
+            }
+        }
+    }
+
+    bool debugger::set_logging(bool enable) {
+        if (!enable) {
+            m_log_sink.reset();
+            m_config.logging_enabled = false;
+            return true;
+        }
+        m_log_sink.reset();
+        auto sink = std::unique_ptr<log_sink>(new log_sink());
+        sink->file.open(m_config.logging_file, std::ios::out | std::ios::app);
+        if (!sink->file) {
+            std::cerr << "error: cannot open log file '" << m_config.logging_file << "'\n";
+            m_config.logging_enabled = false;
+            return false;
+        }
+        sink->original = std::cout.rdbuf();
+        sink->tee.reset(new tee_streambuf(sink->original, sink->file.rdbuf()));
+        std::cout.rdbuf(sink->tee.get());
+        m_log_sink = std::move(sink);
+        m_config.logging_enabled = true;
+        return true;
+    }
+
+    bool debugger::configure_setting(const std::vector<std::string> &args) {
+        if (args.size() < 2) {
+            std::cerr << "usage: set <context|context-sections|color|prompt|logging> <value>\n";
+            return false;
+        }
+        const std::string &opt = args[1];
+        if (opt == "context") {
+            bool on = false;
+            if (args.size() != 3 || !parse_bool_toggle(args[2], on)) {
+                std::cerr << "usage: set context on|off\n";
+                return false;
+            }
+            m_config.auto_context = on;
+            return true;
+        }
+        if (opt == "color") {
+            bool on = false;
+            if (args.size() != 3 || !parse_bool_toggle(args[2], on)) {
+                std::cerr << "usage: set color on|off\n";
+                return false;
+            }
+            m_config.color = on;
+            return true;
+        }
+        if (opt == "prompt") {
+            if (args.size() != 3 || (args[2] != "status" && args[2] != "default")) {
+                std::cerr << "usage: set prompt status|default\n";
+                return false;
+            }
+            m_config.status_prompt = (args[2] == "status");
+            return true;
+        }
+        if (opt == "context-sections") {
+            if (args.size() < 3) {
+                std::cerr << "usage: set context-sections <regs|disasm|source|stack|backtrace ...>\n";
+                return false;
+            }
+            std::vector<std::string> sections;
+            for (std::size_t i = 2; i < args.size(); ++i) {
+                if (!is_valid_context_section(args[i])) {
+                    std::cerr << "error: unknown context section '" << args[i] << "'\n";
+                    return false;
+                }
+                sections.push_back(args[i]);
+            }
+            m_config.context_sections = std::move(sections);
+            return true;
+        }
+        if (opt == "logging") {
+            if (args.size() == 3) {
+                bool on = false;
+                if (parse_bool_toggle(args[2], on))
+                    return set_logging(on);
+            } else if (args.size() == 4 && args[2] == "file") {
+                m_config.logging_file = args[3];
+                if (m_config.logging_enabled)
+                    return set_logging(true);
+                return true;
+            }
+            std::cerr << "usage: set logging on|off | set logging file <path>\n";
+            return false;
+        }
+        return false;
+    }
+
+    void debugger::on_stop() {
+        if (is_exited() || m_auto_resume)
+            return;
+        if (m_config.auto_context)
+            print_context(*this, m_config);
+    }
+
     void debugger::run_interactive() {
+        load_init_file();
+        std::string history_path;
+        const char *home = std::getenv("HOME");
+        if (home && *home)
+            history_path = std::string(home) + "/.scdbg_history";
+        linenoiseHistorySetMaxLen(500);
+        if (!history_path.empty())
+            linenoiseHistoryLoad(history_path.c_str());
+
+        g_completion_debugger = this;
+        linenoiseSetCompletionCallback(completion_callback);
+
         std::cout << "Type 'help' for commands, Ctrl-D to quit.\n";
         while (!m_quit) {
             errno = 0;
-            char *line = linenoise("scdbg> ");
+            const std::string prompt = prompt_string();
+            char *line = linenoise(prompt.c_str());
             if (line == nullptr) {
                 if (errno == EAGAIN) { // Ctrl-C: 取消当前行，而不是退出
                     continue;
@@ -210,6 +379,11 @@ namespace minidbg {
             }
             execute_command(text);
         }
+
+        linenoiseSetCompletionCallback(nullptr);
+        g_completion_debugger = nullptr;
+        if (!history_path.empty())
+            linenoiseHistorySave(history_path.c_str());
     }
 
     bool debugger::run_batch_stdin() {
@@ -261,11 +435,14 @@ namespace minidbg {
             return true;
         }
 
-        const std::string command = canonical_command(args[0]);
+        const std::string command = m_commands.resolve_name(args[0]);
+        const bool is_set_option =
+            command == "set" && args.size() >= 2 && is_setting_keyword(args[1]) &&
+            (args.size() < 3 || args[2] != "=");
 
         if (is_exited()) {
-            const bool allowed = command == "quit" || command == "help" || command == "symbol" ||
-                                 command == "checksec" || command == "plt" || command == "info";
+            const bool allowed =
+                (command == "set" ? is_set_option : m_commands.allowed_when_exited(command));
             if (!allowed) {
                 std::cerr << "The program is not being run.\n";
                 return false;
@@ -352,7 +529,7 @@ namespace minidbg {
         } else if (command == "watch" || command == "awatch") {
             std::uint64_t address = 0;
             int size = 8;
-            if (args.size() < 2 || args.size() > 3 || !parse_u64(args[1], address) ||
+            if (args.size() < 2 || args.size() > 3 || !resolve_address(*this, args[1], address) ||
                 (args.size() == 3 && !parse_int(args[2], size)))
                 throw std::runtime_error("usage: " + command + " <address> [size:1|2|4|8]");
             const int id = m_breakpoints.watch(address, static_cast<unsigned>(size), command == "awatch");
@@ -366,6 +543,7 @@ namespace minidbg {
             print_examine(*this, spec, args[1]);
         } else if (is_prefix(command, "continue")) {
             continue_execution();
+            on_stop();
         } else if (is_prefix(command, "break")) {
             if (args.size() < 2) {
                 std::cerr << "usage: break <address> | <file>:<line> | <function>\n";
@@ -532,11 +710,13 @@ namespace minidbg {
             }
             print_type_expression(*this, expression);
         } else if (command == "set") {
+            if (is_set_option)
+                return configure_setting(args);
             std::string rest = trim(line);
             const auto space = rest.find_first_of(" \t");
             rest = space == std::string::npos ? "" : trim(rest.substr(space + 1));
             if (rest.empty()) {
-                std::cerr << "usage: set <lvalue> = <expression>\n";
+                std::cerr << "usage: set <lvalue> = <expression> | set <option> <value>\n";
                 return false;
             }
             std::string error;
@@ -544,6 +724,33 @@ namespace minidbg {
                 std::cerr << "error: " << error << "\n";
                 return false;
             }
+        } else if (command == "show") {
+            if (args.size() > 2) {
+                std::cerr << "usage: show [context|context-sections|color|prompt|logging]\n";
+                return false;
+            }
+            const std::string option = args.size() == 2 ? args[1] : "";
+            if (!option.empty() && !is_setting_keyword(option)) {
+                std::cerr << "error: unknown setting '" << option << "'\n";
+                return false;
+            }
+            print_config(m_config, std::cout, option);
+        } else if (command == "context") {
+            std::vector<std::string> sections;
+            for (std::size_t i = 1; i < args.size(); ++i) {
+                if (!is_valid_context_section(args[i])) {
+                    std::cerr << "error: unknown context section '" << args[i] << "'\n";
+                    return false;
+                }
+                sections.push_back(args[i]);
+            }
+            print_context(*this, m_config, sections);
+        } else if (command == "source") {
+            if (args.size() != 2) {
+                std::cerr << "usage: source <file>\n";
+                return false;
+            }
+            return source_file(args[1]);
         } else if (is_prefix(command, "variables")) {
             print_variables(*this);
         } else if (is_prefix(command, "vmmap")) {
@@ -560,9 +767,11 @@ namespace minidbg {
                 } catch (const std::exception &) {
                     // 没有源码信息时保留地址输出即可。
                 }
+                on_stop();
             }
         } else if (is_prefix(command, "step")) {
             step_in();
+            on_stop();
         } else if (command == "ni" || command == "nexti") {
             int count = 1;
             if (args.size() > 1 && (!parse_int(args[1], count) || count <= 0)) {
@@ -576,10 +785,13 @@ namespace minidbg {
                     break;
                 }
             }
+            on_stop();
         } else if (is_prefix(command, "next")) {
             step_over();
+            on_stop();
         } else if (is_prefix(command, "finish")) {
             step_out();
+            on_stop();
         } else if (is_prefix(command, "symbol")) {
             if (args.size() < 2) {
                 std::cerr << "usage: symbol <name>\n";
@@ -613,7 +825,7 @@ namespace minidbg {
                 return false;
             }
             std::uint64_t addr = 0;
-            if (!parse_u64(args[1], addr)) {
+            if (!resolve_address(*this, args[1], addr)) {
                 std::cerr << "error: invalid address: " << args[1] << "\n";
                 return false;
             }
@@ -738,8 +950,17 @@ namespace minidbg {
                 return false;
             }
             pass_signal(signo);
+            on_stop();
         } else if (is_prefix(command, "help")) {
-            print_help();
+            if (args.size() > 2) {
+                std::cerr << "usage: help [command]\n";
+                return false;
+            }
+            const std::string topic = args.size() == 2 ? args[1] : "";
+            if (!m_commands.print_help(std::cout, topic)) {
+                std::cerr << "error: unknown command '" << topic << "'\n";
+                return false;
+            }
         } else if (is_prefix(command, "quit")) {
             m_quit = true;
         } else {
@@ -1160,6 +1381,24 @@ namespace minidbg {
                 else if (frame->cfa_known)
                     variable.cfa_offset += static_cast<std::int64_t>(frame_base - cfa);
                 if (!frame || !frame->cfa_known) variable.has_cfa_offset = false;
+            }
+            if (variable.reg_relative) {
+                if (frame && variable.regnum < frame->known.size() && frame->known[variable.regnum]) {
+                    const auto computed = frame->registers[variable.regnum] +
+                                          static_cast<std::uint64_t>(variable.reg_offset);
+                    if (variable.kind == debug_variable::location::memory) {
+                        variable.address = computed;
+                        if (frame->cfa_known) {
+                            variable.cfa_offset = static_cast<std::int64_t>(computed - frame->cfa);
+                            variable.has_cfa_offset = true;
+                        }
+                    } else if (variable.kind == debug_variable::location::immediate) {
+                        variable.value = computed;
+                    }
+                } else {
+                    variable.kind = debug_variable::location::unavailable;
+                }
+                variable.reg_relative = false;
             }
             if (variable.kind == debug_variable::location::reg) {
                 if (frame && variable.regnum < frame->known.size() && frame->known[variable.regnum])

@@ -22,6 +22,53 @@ import time
 
 SOURCES = {
     "types": 'struct node { int val; struct node *next; };\nstruct pair { int a; char b; };\nint global = 123;\n\nint main() {\n    struct node n2 = {2, nullptr};\n    struct node n1 = {1, &n2};\n    int arr[4] = {10, 20, 30, 40};\n    int x = 42;\n    struct pair p = {7, \'x\'};\n    char msg[16] = "hello";\n    asm volatile("" ::: "memory");\n    return x + arr[1] + n1.next->val + p.a + (int)msg[0] + global;\n}\n',
+    "types_ext": textwrap.dedent(
+        """\
+        struct flags {
+            unsigned a : 3;
+            unsigned b : 6;
+            int c : 5;
+        };
+        struct packet {
+            int kind;
+            union {
+                unsigned int raw;
+                struct {
+                    unsigned short lo;
+                    unsigned short hi;
+                };
+            };
+        };
+        int main() {
+            int mat[2][3] = {{1, 2, 3}, {4, 5, 6}};
+            struct flags f = {5, 42, -3};
+            struct packet pkt{};
+            pkt.kind = 7;
+            pkt.lo = 0x3456;
+            pkt.hi = 0x1234;
+            asm volatile("" ::: "memory");
+            return mat[1][2] + (int)f.a + (int)f.b + f.c + pkt.kind + pkt.lo;
+        }
+        """
+    ),
+    "inline_vars": textwrap.dedent(
+        """\
+        extern "C" __attribute__((noinline)) int inline_sink(int v) {
+            asm volatile("" : "+r"(v));
+            return v + 1;
+        }
+        __attribute__((always_inline)) inline int inline_leaf(int p) {
+            volatile int inner_local = p * 10 + 7;
+            int s = inline_sink(inner_local);
+            return s + inner_local;
+        }
+        extern "C" __attribute__((noinline)) int inline_caller(int arg) {
+            volatile int outer_local = arg + 100;
+            return inline_leaf(arg) + outer_local;
+        }
+        int main() { return inline_caller(3); }
+        """
+    ),
     "cfi_trap": 'extern "C" __attribute__((noinline)) int cfi_trap_deeper(int x) {\n    asm volatile("int3");\n    return x + 1;\n}\nextern "C" __attribute__((noinline)) int cfi_trap_outer(int x) {\n    int result = cfi_trap_deeper(x);\n    return result + 1;\n}\nint main() { return cfi_trap_outer(3); }\n',
     "cfi_recursive": 'extern "C" __attribute__((noinline)) int cfi_recurse(int n) {\n    int result = n;\n    if (n) result += cfi_recurse(n - 1);\n    asm volatile("" : "+r"(result));\n    return result;\n}\nint main() { return cfi_recurse(3); }\n',
     "cfi_signal": '#include <csignal>\nextern "C" __attribute__((noinline)) void cfi_signal_stop() { asm volatile("" ::: "memory"); }\nextern "C" __attribute__((noinline)) void cfi_signal_handler(int) { cfi_signal_stop(); }\nint main() { std::signal(SIGUSR1, cfi_signal_handler); std::raise(SIGUSR1); return 0; }\n',
@@ -336,6 +383,9 @@ def main():
                         harness.programs["cfi_nocfi"]], check=True)
         harness.build("cfi_inline", "cfi_inline", ["-g", "-O2", "-fomit-frame-pointer", "-fno-optimize-sibling-calls"])
         harness.build("types", "types", ["-g", "-O0", "-fno-omit-frame-pointer"])
+        harness.build("types_ext", "types_ext", ["-g", "-O0", "-fno-omit-frame-pointer"])
+        harness.build("types_ext_dw3", "types_ext", ["-g", "-gdwarf-3", "-O0", "-fno-omit-frame-pointer"])
+        harness.build("inline_vars", "inline_vars", ["-g", "-O2", "-fomit-frame-pointer", "-fno-optimize-sibling-calls"])
         harness.build("hello_dwarf4", "hello", DWARF4)
         harness.build("bp_loop", "bp_loop", DWARF4)
         harness.build("bp_store", "bp_store", DWARF4 + ["-no-pie", "-fno-pie"])
@@ -1148,6 +1198,7 @@ def main():
         code, output = harness.run(harness.programs["types"], [
             "break %s:%d" % (source, line), "c", "vars",
             "p x", "p/x x", "p arr", "p arr[1]", "p *arr", "p arr+1", "p *(arr+1)",
+            "x/1wx &x", "x/1gx arr",
             "p n1", "p n1.val",
             "p n1.next->val", "p *n1.next", "p &x", "p/s msg", "p global",
             "ptype n1", "ptype struct node",
@@ -1160,6 +1211,8 @@ def main():
         require("{10, 20, 30, 40}" in output, "array printing failed", output)
         require(re.search(r"(?m)^20$", output), "array index failed", output)
         require(re.search(r"(?m)^10$", output), "array decay failed", output)
+        require("0x0000002a" in output, "x expression address failed", output)
+        require("0x000000140000000a" in output, "x aggregate address failed", output)
         require(re.search(r"n1 @ 0x[0-9a-f]+ = \{val = 1, next = 0x[0-9a-f]+\}", output) is not None,
                 "aggregate variables printing failed", output)
         require(re.search(r"\{val = 1, next = 0x[0-9a-f]+\}", output) is not None,
@@ -1189,6 +1242,118 @@ def main():
                 "false condition did not resume to exit", output)
         require(re.search(r"(?m)^1$", output), "condition body did not run", output)
 
+    def test_expr_multidim_array():
+        source = harness.sources["types_ext"]
+        line = next(i for i, text in enumerate(SOURCES["types_ext"].splitlines(), 1)
+                    if "return mat[1][2]" in text)
+        code, output = harness.run(harness.programs["types_ext"], [
+            "break %s:%d" % (source, line), "c",
+            "ptype mat", "ptype mat[0]", "ptype mat[0][0]",
+            "p mat", "p mat[1]", "p mat[1][2]", "p (*(mat + 1))[0]",
+            "set mat[1][2] = 99", "p mat[1][2]", "p mat"])
+        require(code == 0, "multidim array session failed", output)
+        require("int [2][3]" in output and "int [3]" in output, "multidim ptype failed", output)
+        require("{{1, 2, 3}, {4, 5, 6}}" in output, "2D array print failed", output)
+        require("{4, 5, 6}" in output, "subarray print failed", output)
+        require(re.search(r"(?m)^6$", output) and re.search(r"(?m)^4$", output),
+                "2D array indexing/decay failed", output)
+        require(re.search(r"(?m)^99$", output) and "{{1, 2, 3}, {4, 5, 99}}" in output,
+                "2D array assignment failed", output)
+
+    def test_expr_bitfield_anon():
+        line = next(i for i, text in enumerate(SOURCES["types_ext"].splitlines(), 1)
+                    if "return mat[1][2]" in text)
+        for prog_name in ("types_ext", "types_ext_dw3"):
+            source = harness.sources[prog_name]
+            code, output = harness.run(harness.programs[prog_name], [
+                "break %s:%d" % (source, line), "c",
+                "ptype f", "p f", "p f.a", "p f.b", "p f.c",
+                "set f.b = 19", "set f.c = -5", "p f",
+                "ptype pkt", "p pkt", "p pkt.kind", "p/x pkt.lo", "p/x pkt.hi", "p/x pkt.raw",
+                "set pkt.hi = 0xabcd", "p/x pkt.raw"])
+            require(code == 0, "bitfield/anon session failed (%s)" % prog_name, output)
+            require("unsigned int a : 3;" in output and "unsigned int b : 6;" in output and
+                    "int c : 5;" in output, "bitfield ptype failed (%s)" % prog_name, output)
+            require("{a = 5, b = 42, c = -3}" in output,
+                    "bitfield struct print failed (%s)" % prog_name, output)
+            require("{a = 5, b = 19, c = -5}" in output,
+                    "bitfield write failed or clobbered neighbor (%s)" % prog_name, output)
+            require("union {" in output and "struct {" in output and
+                    re.search(r"(?:short unsigned int|unsigned short) lo;", output) is not None,
+                    "anonymous aggregate ptype failed (%s)" % prog_name, output)
+            require("0x3456" in output and "0x1234" in output and "0x12343456" in output,
+                    "anonymous member read failed (%s)" % prog_name, output)
+            require("0xabcd3456" in output,
+                    "anonymous member write failed (%s)" % prog_name, output)
+        code, output = harness.run(harness.programs["types_ext"], [
+            "break %s:%d" % (harness.sources["types_ext"], line), "c", "p &f.b"])
+        require("error: cannot take the address of a bitfield" in output,
+                "address of bitfield should fail", output)
+
+    def test_expr_inline_locals():
+        code, output = harness.run(harness.programs["inline_vars"], [
+            "break inline_sink", "c", "finish",
+            "bt", "vars", "p inner_local", "p outer_local"])
+        require(code == 0, "inline locals session failed", output)
+        require("[inline] inline_leaf" in output, "inline frame missing after finish", output)
+        require("inner_local" in output and "outer_local" in output,
+                "vars missing inline or outer local", output)
+        require(re.search(r"(?m)^37$", output), "p inner_local failed", output)
+        require(re.search(r"(?m)^103$", output), "p outer_local failed", output)
+
+    def test_phase6_help_and_settings():
+        code, output = harness.run(harness.programs["types"], [
+            "help", "help bt", "help ctx",
+            "show", "set context on", "set context-sections regs stack",
+            "set color on", "set prompt status", "show"])
+        require(code == 0, "phase6 help/settings failed", output)
+        require("Commands:" in output and "Use 'help <command>' for details." in output,
+                "help header missing", output)
+        require("backtrace -" in output and "Usage: backtrace" in output, "help bt failed", output)
+        require("context -" in output and "Aliases: ctx" in output, "help ctx failed", output)
+        require("context: off" in output and "context: on" in output, "context toggle failed", output)
+        require("context-sections: regs stack" in output, "context-sections update failed", output)
+        require("color: on" in output and "prompt: status" in output, "color/prompt update failed", output)
+
+        code, output = harness.run(harness.programs["types"], ["help does_not_exist"])
+        require(code == 1 and "unknown command" in output, "unknown help topic should fail", output)
+
+    def test_phase6_context_on_stop():
+        source = harness.sources["types"]
+        line = next(i for i, text in enumerate(SOURCES["types"].splitlines(), 1)
+                    if "return x +" in text)
+        code, output = harness.run(harness.programs["types"], [
+            "set context on",
+            "break %s:%d" % (source, line), "c",
+            "set color on", "ctx regs"])
+        require(code == 0, "phase6 context session failed", output)
+        for banner in ("[ REGISTERS ]", "[ DISASM ]", "[ SOURCE ]", "[ STACK ]", "[ BACKTRACE ]"):
+            require(banner in output, "auto context missing %s" % banner, output)
+        require("\033[1;36m[ REGISTERS ]\033[0m" in output, "color context banner missing", output)
+
+    def test_phase6_logging_and_source():
+        source = harness.sources["types"]
+        line = next(i for i, text in enumerate(SOURCES["types"].splitlines(), 1)
+                    if "return x +" in text)
+        log_path = os.path.join(harness.workdir, "phase6.log")
+        script_path = os.path.join(harness.workdir, "phase6.scdbg")
+        with open(script_path, "w", encoding="utf-8") as handle:
+            handle.write("# test script\n")
+            handle.write("break %s:%d\n" % (source, line))
+            handle.write("c\n")
+            handle.write("p x\n")
+        code, output = harness.run(harness.programs["types"], [
+            "set logging file %s" % log_path,
+            "set logging on",
+            "source %s" % script_path,
+            "set logging off"])
+        require(code == 0, "phase6 logging/source session failed", output)
+        require(os.path.isfile(log_path), "log file was not created", output)
+        with open(log_path, "r", encoding="utf-8") as handle:
+            logged = handle.read()
+        require("Hit breakpoint" in logged and re.search(r"(?m)^42$", logged) is not None,
+                "log file missing mirrored output:\n" + logged, output)
+
     tests = [("cfi_gdb_case_%02d" % case, lambda case=case: test_cfi_case(case)) for case in range(20)] + [
         ("cfi_finish_optimized", test_cfi_finish),
         ("cfi_next_optimized", test_cfi_next),
@@ -1206,6 +1371,12 @@ def main():
         ("cfi_finish_user_breakpoint", test_cfi_finish_user_breakpoint),
         ("expr_structs", test_expr_structs),
         ("expr_condition", test_expr_condition),
+        ("expr_multidim_array", test_expr_multidim_array),
+        ("expr_bitfield_anon", test_expr_bitfield_anon),
+        ("expr_inline_locals", test_expr_inline_locals),
+        ("phase6_help_and_settings", test_phase6_help_and_settings),
+        ("phase6_context_on_stop", test_phase6_context_on_stop),
+        ("phase6_logging_and_source", test_phase6_logging_and_source),
         ("dwarf5_session", test_dwarf5_session),
         ("dwarf_default_session", test_dwarf_default_session),
         ("dwarf5_nopie_session", test_dwarf5_nopie_session),

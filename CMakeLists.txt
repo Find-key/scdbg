@@ -18,6 +18,8 @@ add_executable(scdbg
     src/main.cpp
     src/breakpoint.cpp
     src/cli.cpp
+    src/command.cpp
+    src/context.cpp
     src/debugger.cpp
     src/debug_info.cpp
     src/unwinder.cpp
@@ -115,6 +117,7 @@ if(BUILD_TESTING)
     add_executable(minidbg_unit_tests
         tests/unit/test_utils.cpp
         src/cli.cpp
+        src/command.cpp
         src/dwarf_util.cpp
         src/utils.cpp
     )

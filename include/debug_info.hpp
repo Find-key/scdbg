@@ -40,6 +40,8 @@ namespace minidbg {
     struct type_member {
         std::string name;
         std::uint64_t offset = 0;
+        std::uint32_t bit_size = 0;
+        std::uint32_t bit_offset = 0;
         std::shared_ptr<type_info> type;
     };
 
@@ -68,6 +70,8 @@ namespace minidbg {
         int64_t cfa_offset = 0;
         bool has_cfa_offset = false;
         bool relocate = false;
+        bool reg_relative = false;
+        int64_t reg_offset = 0;
     };
 
     // ELF/DWARF addresses are link-time addresses. Only variables with relocate

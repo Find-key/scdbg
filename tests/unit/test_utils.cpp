@@ -1,9 +1,12 @@
 #include "cli.hpp"
+#include "command.hpp"
 #include "dwarf_util.hpp"
 #include "utils.hpp"
 
+#include <algorithm>
 #include <cstdint>
 #include <iostream>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -144,6 +147,48 @@ int main() {
         check(!opts.ok, "cli: --args without program is an error");
 
         check(!usage_text().empty(), "usage text");
+    }
+
+    // command registry, help, completion
+    {
+        auto reg = default_command_registry();
+        check(reg.resolve_name("bt") == "backtrace", "command: alias bt");
+        check(reg.resolve_name("ctx") == "context", "command: alias ctx");
+        check(reg.resolve_name("ni") == "nexti", "command: alias ni");
+        check(reg.resolve_name("conti") == "continue", "command: unique prefix conti");
+        check(reg.find("cont") == nullptr, "command: ambiguous prefix cont");
+        check(reg.find("s") != nullptr && reg.find("s")->name == "step", "command: exact alias s");
+        check(reg.allowed_when_exited("show"), "command: show allowed when exited");
+        check(reg.allowed_when_exited("source"), "command: source allowed when exited");
+        check(!reg.allowed_when_exited("context"), "command: context requires running target");
+
+        const auto cmd_comp = reg.complete("con");
+        check(std::find(cmd_comp.begin(), cmd_comp.end(), "continue") != cmd_comp.end() &&
+                  std::find(cmd_comp.begin(), cmd_comp.end(), "context") != cmd_comp.end(),
+              "command: prefix completion");
+
+        const auto sub_comp = reg.complete("show con");
+        check(std::find(sub_comp.begin(), sub_comp.end(), "show context") != sub_comp.end() &&
+                  std::find(sub_comp.begin(), sub_comp.end(), "show context-sections") !=
+                      sub_comp.end(),
+              "command: subcommand completion");
+
+        const auto sym_comp = reg.complete("break ma", {"main", "malloc", "printf"});
+        check(sym_comp.size() == 2 && sym_comp[0] == "break main" && sym_comp[1] == "break malloc",
+              "command: symbol completion");
+
+        std::ostringstream all_help;
+        check(reg.print_help(all_help), "command: print_help all");
+        check(all_help.str().find("context") != std::string::npos &&
+                  all_help.str().find("show") != std::string::npos,
+              "command: help lists Phase 6 commands");
+
+        std::ostringstream one_help;
+        check(reg.print_help(one_help, "ctx"), "command: print_help alias");
+        check(one_help.str().find("context -") != std::string::npos &&
+                  one_help.str().find("Usage:") != std::string::npos,
+              "command: help topic details");
+        check(!reg.print_help(one_help, "nonexistent_cmd"), "command: help unknown returns false");
     }
 
     if (failures != 0) {
