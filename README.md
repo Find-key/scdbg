@@ -4,7 +4,7 @@
 
 参考 [Writing a Linux Debugger](https://blog.tartanllama.xyz/) 起步，现已演进为支持 DWARF2–5、CFI 栈展开、类型/表达式求值、pwndbg 风格 `context` 面板与 glibc 堆视图的独立调试器。
 
-[GitHub](https://github.com/sadsnowcat/minidbg) · [变更记录](CHANGELOG.md) · [依赖说明](docs/DEPENDENCIES.md) · [测试指南](docs/TESTING.md) · [架构设计](docs/REFACTOR.md)
+[GitHub](https://github.com/sadsnowcat/scdbg) · [变更记录](CHANGELOG.md) · [依赖说明](docs/DEPENDENCIES.md) · [测试指南](docs/TESTING.md) · [架构设计](docs/REFACTOR.md)
 
 ---
 
