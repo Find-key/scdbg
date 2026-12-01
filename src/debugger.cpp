@@ -19,6 +19,7 @@
 
 #include "maps.hpp"
 #include "expr.hpp"
+#include "heap.hpp"
 #include "pwn.hpp"
 #include "registers.hpp"
 #include "stack.hpp"
@@ -901,6 +902,26 @@ namespace minidbg {
             print_libc();
         } else if (command == "canary") {
             print_canary();
+        } else if (command == "errno") {
+            print_errno(*this);
+        } else if (command == "heap") {
+            int count = 64;
+            if (args.size() > 1 && (!parse_int(args[1], count) || count <= 0)) {
+                std::cerr << "error: invalid count: " << args[1] << "\n";
+                return false;
+            }
+            print_heap(*this, count);
+        } else if (command == "tcache") {
+            print_tcache(*this);
+        } else if (command == "bins") {
+            print_bins(*this);
+        } else if (command == "vis") {
+            int count = 8;
+            if (args.size() > 1 && (!parse_int(args[1], count) || count <= 0)) {
+                std::cerr << "error: invalid count: " << args[1] << "\n";
+                return false;
+            }
+            print_vis_heap_chunks(*this, count);
         } else if (command == "brva" || command.rfind("b*0x", 0) == 0 ||
                    command.rfind("b*0X", 0) == 0 || command.rfind("breakrva", 0) == 0) {
             std::string value = args[0];
@@ -919,11 +940,6 @@ namespace minidbg {
                 return false;
             }
             return set_breakpoint_at_address(m_load_address + offset);
-        } else if (command == "heap" || command == "bins" || command == "vis" ||
-                   command == "vis_heap_chunks" || command == "vis-heap-chunks") {
-            std::cerr << "error: the '" << command
-                      << "' command is not implemented yet (planned: heap/bins view)\n";
-            return false;
         } else if (is_prefix(command, "detach")) {
             if (!m_target->alive()) {
                 std::cerr << "error: the process is not being traced\n";

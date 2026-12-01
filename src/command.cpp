@@ -200,6 +200,11 @@ namespace minidbg {
         reg.add({"pie", {}, "pie", "Show main executable PIE load base", {}, false, false});
         reg.add({"libc", {}, "libc", "Show loaded libc base and path", {}, false, false});
         reg.add({"canary", {}, "canary", "Read the stack canary from fs:0x28", {}, false, false});
+        reg.add({"errno", {}, "errno", "Read thread-local errno from libc TLS", {}, false, false});
+        reg.add({"heap", {}, "heap [count]", "Walk and summarize glibc heap chunks", {}, false, false});
+        reg.add({"tcache", {}, "tcache", "Inspect glibc tcache_perthread_struct and safe-linked chains", {}, false, false});
+        reg.add({"bins", {}, "bins", "Inspect tcachebins and arena free bins (unsorted/small/large)", {}, false, false});
+        reg.add({"vis", {"vis_heap_chunks", "vis-heap-chunks"}, "vis [count]", "Visual hex/ASCII dump of glibc heap chunks", {}, false, false});
         reg.add({"source", {}, "source <file>", "Execute debugger commands from a script file", {}, true, false});
         reg.add({"detach", {}, "detach", "Detach from the inferior process", {}, false, false});
         reg.add({"signal", {}, "signal [signo]", "Continue and deliver a signal to the inferior", {}, false, false});

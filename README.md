@@ -87,7 +87,7 @@ ctest --test-dir build --output-on-failure
 测试包含：
 
 - `unit`：命令行解析 / 字符串工具 / LEB128 的单元测试；
-- `integration`：117 个用例，编译一组测试目标（PIE / 非 PIE / DWARF3 / DWARF4 / DWARF5 / CFI / 无调试信息 / 崩溃 / 参数传递 / attach / 信号 / 反汇编 / GOT / checksec / 表达式与类型 / Phase 6 命令层与 context），用 `--batch` 驱动调试器并断言输出。
+- `integration`：118 个用例，编译一组测试目标（PIE / 非 PIE / DWARF3 / DWARF4 / DWARF5 / CFI / 无调试信息 / 崩溃 / 参数传递 / attach / 信号 / 反汇编 / GOT / checksec / 表达式与类型 / Phase 6 命令层与 context / Phase 7 glibc heap 与 errno），用 `--batch` 驱动调试器并断言输出。
 
 也可以单独运行集成测试和 Ctrl-C pty 测试：
 
@@ -389,5 +389,13 @@ minidbg/
 - **命令注册表与补全**：`command_registry` 统一管理所有命令、显式别名与子命令；`help [cmd]` 支持按命令或别名查详情；交互模式下通过 linenoise 提供命令/子命令/符号 Tab 补全，并将历史持久化到 `~/.scdbg_history`。
 - **配置与脚本**：`set context on|off`、`set context-sections <regs|disasm|source|stack|backtrace ...>`、`set color on|off`、`set prompt default|status`、`set logging on|off` / `set logging file <path>`，可通过 `show [option]` 查看；`source <file>` 执行脚本文件，交互启动时自动加载 `~/.scdbginit`（或 `~/.minidbginit`）。
 - **Context 面板**：`context`（`ctx`）按需渲染寄存器、反汇编、源码、栈与回溯；开启 `set context on` 后在每次停点自动渲染。
+
+### glibc 堆视图与 `errno`（Phase 7）
+
+- `heap [count]`：遍历 `[heap]` 映射中的所有 chunk，标注 `tcache_perthread_struct`、`Allocated chunk`、`Free chunk (tcache ...)`、`Free chunk (bin)` 与 `Top chunk` 以及 `P/M/A` 标志位。
+- `tcache`：自动识别 glibc 2.30–2.41（`0x290` / 64 bins）与 glibc 2.42+（`0x300` / 76 bins）的 `tcache_perthread_struct`，并对 glibc 2.32+ safe-linking 指针自动解码，检测环与损坏链表。
+- `bins`：展示 `tcachebins` 及 arena 空闲块（unsorted/small/large），自动标注指向 libc `rw-p` 段的 `<main_arena>` 指针。
+- `vis [count]`（`vis_heap_chunks` / `vis-heap-chunks`）：pwndbg 风格堆块十六进制/ASCII 可视化视图，支持 `set color on` 分块着色。
+- `errno`：通过 `__errno_location` 的 GOTTPOFF 偏移与 `fs_base` 动态读取当前线程 `errno` 及错误说明（无硬编码 glibc 偏移）。
 
 若用户环境设置了 `DEBUGINFOD_URLS`，libdwfl 会按该设置查找远程调试文件，首次查询可能等待网络。仅使用本地文件时可用 `DEBUGINFOD_URLS= ./build/scdbg ...`；回归测试清空该变量以避免网络影响。大型系统调试文件的首次索引也会增加启动时间。C++ 复杂名称含空格时仍受现有命令分词器限制，可用 linkage name。

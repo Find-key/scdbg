@@ -69,6 +69,26 @@ SOURCES = {
         int main() { return inline_caller(3); }
         """
     ),
+    "heap_demo": textwrap.dedent(
+        """\
+        #include <cerrno>
+        #include <cstdlib>
+        #include <cstring>
+        int main() {
+            void *a = std::malloc(0x20);
+            void *b = std::malloc(0x20);
+            void *c = std::malloc(0x500);
+            char *guard = static_cast<char *>(std::malloc(0x20));
+            std::strcpy(guard, "HELLO_HEAP");
+            std::free(a);
+            std::free(b);
+            std::free(c);
+            errno = EACCES;
+            asm volatile("" ::: "memory");
+            return guard[0] + errno;
+        }
+        """
+    ),
     "cfi_trap": 'extern "C" __attribute__((noinline)) int cfi_trap_deeper(int x) {\n    asm volatile("int3");\n    return x + 1;\n}\nextern "C" __attribute__((noinline)) int cfi_trap_outer(int x) {\n    int result = cfi_trap_deeper(x);\n    return result + 1;\n}\nint main() { return cfi_trap_outer(3); }\n',
     "cfi_recursive": 'extern "C" __attribute__((noinline)) int cfi_recurse(int n) {\n    int result = n;\n    if (n) result += cfi_recurse(n - 1);\n    asm volatile("" : "+r"(result));\n    return result;\n}\nint main() { return cfi_recurse(3); }\n',
     "cfi_signal": '#include <csignal>\nextern "C" __attribute__((noinline)) void cfi_signal_stop() { asm volatile("" ::: "memory"); }\nextern "C" __attribute__((noinline)) void cfi_signal_handler(int) { cfi_signal_stop(); }\nint main() { std::signal(SIGUSR1, cfi_signal_handler); std::raise(SIGUSR1); return 0; }\n',
@@ -386,6 +406,7 @@ def main():
         harness.build("types_ext", "types_ext", ["-g", "-O0", "-fno-omit-frame-pointer"])
         harness.build("types_ext_dw3", "types_ext", ["-g", "-gdwarf-3", "-O0", "-fno-omit-frame-pointer"])
         harness.build("inline_vars", "inline_vars", ["-g", "-O2", "-fomit-frame-pointer", "-fno-optimize-sibling-calls"])
+        harness.build("heap_demo", "heap_demo", ["-g", "-O0", "-fno-omit-frame-pointer"])
         harness.build("hello_dwarf4", "hello", DWARF4)
         harness.build("bp_loop", "bp_loop", DWARF4)
         harness.build("bp_store", "bp_store", DWARF4 + ["-no-pie", "-fno-pie"])
@@ -1354,6 +1375,27 @@ def main():
         require("Hit breakpoint" in logged and re.search(r"(?m)^42$", logged) is not None,
                 "log file missing mirrored output:\n" + logged, output)
 
+    def test_phase7_heap_tcache_bins_vis_errno():
+        source = harness.sources["heap_demo"]
+        line = next(i for i, text in enumerate(SOURCES["heap_demo"].splitlines(), 1)
+                    if "return guard[0]" in text)
+        code, output = harness.run(harness.programs["heap_demo"], [
+            "break %s:%d" % (source, line), "c",
+            "heap", "tcache", "bins", "vis 8", "errno"])
+        require(code == 0, "phase7 heap/errno session failed", output)
+        require("Heap: 0x" in output and "tcache_perthread_struct" in output and
+                "Top chunk" in output, "heap command output incomplete", output)
+        require("Free chunk (tcache 0x30)" in output and "Free chunk (bin)" in output,
+                "heap chunk classification failed", output)
+        require(re.search(r"0x30 \[2\]: 0x[0-9a-f]+ —▸ 0x[0-9a-f]+ ◂— 0x0", output) is not None,
+                "tcache safe-linked chain failed", output)
+        require("tcachebins" in output and "unsortedbin / smallbins / largebins" in output and
+                "<main_arena>" in output, "bins command output incomplete", output)
+        require("HELLO_HEAP" in output and "<-- Top chunk" in output,
+                "vis command output incomplete", output)
+        require(re.search(r"errno = 13 \(Permission denied\) @ 0x[0-9a-f]+", output) is not None,
+                "errno command failed", output)
+
     tests = [("cfi_gdb_case_%02d" % case, lambda case=case: test_cfi_case(case)) for case in range(20)] + [
         ("cfi_finish_optimized", test_cfi_finish),
         ("cfi_next_optimized", test_cfi_next),
@@ -1377,6 +1419,7 @@ def main():
         ("phase6_help_and_settings", test_phase6_help_and_settings),
         ("phase6_context_on_stop", test_phase6_context_on_stop),
         ("phase6_logging_and_source", test_phase6_logging_and_source),
+        ("phase7_heap_tcache_bins_vis_errno", test_phase7_heap_tcache_bins_vis_errno),
         ("dwarf5_session", test_dwarf5_session),
         ("dwarf_default_session", test_dwarf_default_session),
         ("dwarf5_nopie_session", test_dwarf5_nopie_session),

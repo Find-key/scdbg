@@ -25,6 +25,7 @@ add_executable(scdbg
     src/unwinder.cpp
     src/expr.cpp
     src/disasm.cpp
+    src/heap.cpp
     src/maps.cpp
     src/module.cpp
     src/pwn.cpp
