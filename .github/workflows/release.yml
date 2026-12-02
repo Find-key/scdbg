@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   build-release:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
 
     steps:
       - name: Checkout
@@ -65,8 +65,8 @@ jobs:
           generate_release_notes: true
           body: |
             ### Runtime Requirements
-            - Linux x86-64 (glibc >= 2.35, e.g. Ubuntu 22.04+ / Debian 12+)
-            - `libdw1` and `libelf1` (`sudo apt-get install -y libdw1 libelf1`)
+            - Linux x86-64 (glibc >= 2.39, `libdw` >= 0.190, e.g. Ubuntu 24.04+)
+            - `libdw1t64` / `libdw1` and `libelf1t64` / `libelf1` (`sudo apt-get install -y libdw1t64 libelf1t64` on Ubuntu 24.04+)
 
             > Capstone is statically linked in this release binary.
           files: |
