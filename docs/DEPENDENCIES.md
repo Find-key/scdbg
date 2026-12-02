@@ -16,10 +16,9 @@
 
 | 依赖 | 版本 | 许可证 | 用途 | 策略 |
 |------|------|--------|------|------|
-| [libelfin](https://github.com/TartanLlama/libelfin) | vendored（旧版） | MIT | 仅 ELF | 保留 ELF reader；旧 DWARF reader 不再构建/链接 |
 | [linenoise](https://github.com/antirez/linenoise) | vendored（1.x） | BSD-2 | 行编辑、历史 | 保留；需要 UTF-8/补全时换 replxx（BSD-3） |
 | [Capstone](https://www.capstone-engine.org/) | 4.x / 5.x | BSD-3 | x86-64 反汇编 | **已接入**；系统库优先，否则 FetchContent 固定 5.0.3；可关闭 |
-| elfutils libdw / libdwfl | 系统（0.190+，如 Ubuntu 24.04 为 0.190） | LGPLv3+ / GPLv2+ 双许可 | DWARF2–5 / 独立调试文件 | 必需，通过 pkg-config libdw 动态链接 |
+| elfutils libdw / libdwfl / libelf | 系统（0.190+，如 Ubuntu 24.04 为 0.190） | LGPLv3+ / GPLv2+ 双许可 | ELF / DWARF2–5 / 独立调试文件 | 必需，通过 pkg-config `libdw` 与 `libelf` 动态链接 |
 | Python 3 | 系统 | PSF | 集成测试 | 仅测试需要，可跳过 |
 
 ## 计划替换 / 新增
@@ -32,13 +31,13 @@
 | 行编辑升级 | **replxx**（BSD-3） | 需要 UTF-8 / 更好的补全时替换 linenoise |
 | 测试框架 | Catch2（BSL-1.0）/ GoogleTest（BSD-3） | 当前自带轻量 harness 够用；引入参数化/夹具时再换 |
 
-## 为什么不继续用 libelfin
+## 为什么移除 libelfin
 
 - 只支持 DWARF ≤ 4；gcc 11+ 默认 DWARF5，解析会直接抛 `format_error`。
-- 上游长期不更新，懒解析导致的异常很难在构造函数里兜住。
+- 上游长期不更新，懒解析导致的异常很难在构造函数里兜住，且旧版 `mmap_loader` 在异常路径会泄漏 fd。
 - 已覆盖 CFI、location list、inline frame；类型图和通用表达式仍由项目自身实现。
 
-Phase 2A 用它完成 module/address_space 与共享库符号解析；Phase 2B 已通过 `debug_info` 接口将 DWARF 部分替换为 libdw，ELF reader 保留。
+Phase 2B 已通过 `debug_info` 接口将 DWARF 部分替换为 libdw；随后通过内部 `elf_image`（系统 `libelf`）替换了最后的 ELF reader 并彻底移除 `ext/libelfin`。
 
 ## 为什么选 Capstone
 
@@ -72,7 +71,7 @@ cmake -B build \
 - **Capstone**：BSD-3-Clause；分发二进制时保留版权与许可声明。CI 使用 Ubuntu 的 `libcapstone-dev`（4.x），本地/FetchContent 使用 5.0.x；`cs_*` API 在两者间兼容。
 - **libdw**：库为 GPLv2+ / LGPLv3+；动态链接通常可接受，静态分发要谨慎。
 - **libdwarf**：LGPL-2.1；比 libdw 更适合宽松分发。
-- **libelfin / linenoise**：MIT / BSD-2，均已随仓库提供许可证。
+- **linenoise**：BSD-2，已随仓库提供许可声明。
 - 项目本身目前没有 `LICENSE`；发布前建议确定一个（MIT / Apache-2.0），并补 `THIRD_PARTY_NOTICES`。
 
 Phase 2B 已选择 libdw，Phase 4 的 CFI 也直接使用 libdwfl；细节见 [ADR 0001](adr/0001-dwarf-backend.md)。安装：`sudo apt-get install libdw-dev libelf-dev pkg-config`。不通过 FetchContent 构建 libdw；缺少开发包时 CMake 给出依赖错误。集成测试额外安装 `gdb`（CFI 对照）与 binutils（`nm`/`objcopy`/`strip`），它们不是运行时依赖。

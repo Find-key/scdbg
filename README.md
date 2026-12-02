@@ -154,5 +154,5 @@ scdbg/
 ├── examples/           # 示例目标程序（hello.cpp / stacktest.cpp）
 ├── tests/              # 单元测试（unit/）与 119 个集成测试 + Ctrl-C pty 测试（integration/）
 ├── docs/               # 架构设计、依赖策略、测试指南、交接文档与 ADR
-└── ext/                # vendored 依赖（linenoise、libelfin/elf）
+└── ext/                # vendored 依赖（linenoise）
 ```

@@ -23,6 +23,7 @@ add_executable(scdbg
     src/context.cpp
     src/debugger.cpp
     src/debug_info.cpp
+    src/elf_image.cpp
     src/unwinder.cpp
     src/expr.cpp
     src/disasm.cpp
@@ -46,8 +47,7 @@ target_include_directories(scdbg PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
 
-# libelfin 的头文件会触发一些 -Wextra 警告，因此这里只对自己的代码开启
-# 警告，但暂不启用 -Werror。
+# 只对自己的代码开启警告，暂不启用 -Werror。
 target_compile_options(scdbg PRIVATE -Wall -Wextra)
 
 if(SCDBG_SANITIZE)
@@ -72,18 +72,13 @@ target_include_directories(linenoise PUBLIC ext/linenoise)
 target_compile_options(linenoise PRIVATE -w)
 target_link_libraries(scdbg PRIVATE linenoise)
 
-# Keep only libelfin's ELF reader; DWARF is handled by the system libdw backend.
+# System elfutils backends: libelf for ELF reading and libdw for DWARF2-5 / CFI.
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(LIBDW REQUIRED IMPORTED_TARGET libdw)
-add_custom_target(libelfin COMMAND make -C elf WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/ext/libelfin)
-target_include_directories(scdbg SYSTEM PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/ext/libelfin
-    ${CMAKE_CURRENT_SOURCE_DIR}/ext/libelfin/elf
-)
+pkg_check_modules(LIBELF REQUIRED IMPORTED_TARGET libelf)
 target_link_libraries(scdbg PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/ext/libelfin/elf/libelf++.so
+    PkgConfig::LIBELF
     PkgConfig::LIBDW)
-add_dependencies(scdbg libelfin)
 
 option(SCDBG_WITH_CAPSTONE "Build with Capstone disassembly" ON)
 set(SCDBG_CAPSTONE_ENABLED OFF)

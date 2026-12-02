@@ -21,7 +21,7 @@
 | Phase 5：类型/表达式 | ✅ 完成 | `type_info` + expr：p/ptype/set、结构体/多维数组/位域/匿名成员/inline 局部变量/基础 cast |
 | Phase 6：命令层 / context / pwndbg UI | ✅ 完成 | `command_registry`、`help`、Tab 补全、`context`、`theme` 语义配色、`set`/`show`、`source`、`logging`、`~/.scdbginit` |
 | Phase 7：pwndbg 堆视图与扩展 | 🟡 核心完成 | `heap`/`tcache`/`bins`/`vis`/`errno` 已完成；Python 扩展待做，不做 ROP/gadget |
-| 后续演进 | ⏭ 下一步 | Python 扩展、多线程支持，以及工程债清理（拆解 `debugger.cpp`、去除公共头文件 `libelfin` 泄漏、升级 C++17 等） |
+| 后续演进 | ⏭ 下一步 | Python 扩展、多线程支持，以及工程债清理（拆解 `debugger.cpp`、升级 C++17 等） |
 
 > 当前 `grep -rn "ptrace(" src/` 除了 `main.cpp` 的 `PTRACE_TRACEME`（spawn 子进程）之外，只命中 `target.cpp`。这是 Phase 1 的核心验收标准。
 
@@ -60,7 +60,7 @@
 6. **glibc 堆视图与 `errno`（✅ 已完成，当前共 119 个集成用例）**
    - `heap` / `tcache` / `bins` / `vis`（`vis_heap_chunks`）与 `errno`
 
-之后：Python 扩展、多线程支持以及架构清理（拆解 `debugger.cpp`、去除 `ext/libelfin` 依赖、升级 C++17）。ROP/gadget 与 checksec 扩展不内置，交给外部工具。
+之后：Python 扩展、多线程支持以及架构清理（拆解 `debugger.cpp`、升级 C++17）。ROP/gadget 与 checksec 扩展不内置，交给外部工具。
 
 时间按每天 2–3 小时、单人估算；每阶段都要求 `ctest` + ASan 通过。
 

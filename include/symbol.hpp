@@ -2,7 +2,6 @@
 #define SCDBG_SYMBOL_HPP
 
 #include <cstdint>
-#include <elf/elf++.hh>
 #include <string>
 
 namespace scdbg {
@@ -18,7 +17,7 @@ namespace scdbg {
     };
 
     std::string to_string(symbol_type st);
-    symbol_type to_symbol_type(elf::stt sym);
+    symbol_type to_symbol_type(unsigned elf_stt);
 
 } // namespace scdbg
 

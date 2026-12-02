@@ -1,11 +1,10 @@
 #ifndef SCDBG_MODULE_HPP
 #define SCDBG_MODULE_HPP
 
+#include "debug_info.hpp"
+#include "elf_image.hpp"
 #include "maps.hpp"
 #include "symbol.hpp"
-
-#include "debug_info.hpp"
-#include <elf++.hh>
 
 #include <cstdint>
 #include <memory>
@@ -20,7 +19,7 @@ namespace scdbg {
         std::uintptr_t base{0}; // load bias；非 PIE 主程序为 0
         bool is_main{false};
 
-        elf::elf elf;
+        elf_image elf;
         std::shared_ptr<debug_info> debug;
         std::vector<map_entry> mappings;
 
@@ -37,7 +36,7 @@ namespace scdbg {
     class address_space {
     public:
         void refresh(pid_t pid, const std::string &main_path, std::uintptr_t main_base,
-                     const elf::elf &main_elf,
+                     const elf_image &main_elf,
                      const std::shared_ptr<debug_info> &main_debug);
 
         module *find(std::uintptr_t runtime_addr);
@@ -52,7 +51,7 @@ namespace scdbg {
     };
 
     // 在指定模块的 DWARF / ELF 符号表中查找包含 link_pc 的函数 / 符号。
-    bool find_elf_symbol(const elf::elf &image, std::uint64_t link_addr, symbol &out,
+    bool find_elf_symbol(const elf_image &image, std::uint64_t link_addr, symbol &out,
                          std::uint64_t &offset);
 } // namespace scdbg
 

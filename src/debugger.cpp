@@ -7,7 +7,6 @@
 #include <climits>
 #include <cstdlib>
 #include <cstring>
-#include <fcntl.h>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
@@ -130,12 +129,7 @@ namespace scdbg {
             throw std::runtime_error("debugger requires a target");
         }
 
-        const int fd = open(m_prog_name.c_str(), O_RDONLY);
-        if (fd < 0) {
-            throw std::runtime_error("cannot open '" + m_prog_name + "': " + std::strerror(errno));
-        }
-
-        m_elf = elf::elf{elf::create_mmap_loader(fd)};
+        m_elf = elf_image::open(m_prog_name);
 
         try {
             m_debug = std::make_shared<debug_info>(m_prog_name);
@@ -199,15 +193,9 @@ namespace scdbg {
 
     std::vector<std::string> debugger::complete_line(const std::string &line) const {
         std::vector<std::string> syms;
-        for (const auto &sec : m_elf.sections()) {
-            const auto t = sec.get_hdr().type;
-            if (t != elf::sht::symtab && t != elf::sht::dynsym)
-                continue;
-            for (const auto &sym : sec.as_symtab()) {
-                const auto name = sym.get_name();
-                if (!name.empty())
-                    syms.push_back(name);
-            }
+        for (const auto &sym : m_elf.symbols()) {
+            if (!sym.name.empty())
+                syms.push_back(sym.name);
         }
         return m_commands.complete(line, syms);
     }
@@ -1054,20 +1042,13 @@ namespace scdbg {
             std::vector<std::uintptr_t> elf_addresses;
             bool elf_match = false;
             if (mod->elf.valid()) {
-                for (const auto &section : mod->elf.sections()) {
-                    if (section.get_hdr().type != elf::sht::symtab &&
-                        section.get_hdr().type != elf::sht::dynsym)
-                        continue;
-                    for (const auto &sym : section.as_symtab()) {
-                        const auto &data = sym.get_data();
-                        const bool matches =
-                            sym.get_name() == name ||
-                            (pretty_name && demangle(sym.get_name()) == name);
-                        if (matches && data.value &&
-                            (data.type() == elf::stt::func || data.type() == elf::stt::notype)) {
-                            elf_addresses.push_back(mod->relocate(data.value));
-                            elf_match = true;
-                        }
+                for (const auto &sym : mod->elf.symbols()) {
+                    const bool matches =
+                        sym.name == name || (pretty_name && demangle(sym.name) == name);
+                    if (matches && sym.value &&
+                        (sym.type == symbol_type::func || sym.type == symbol_type::notype)) {
+                        elf_addresses.push_back(mod->relocate(sym.value));
+                        elf_match = true;
                     }
                 }
             }
@@ -1438,7 +1419,7 @@ namespace scdbg {
     void debugger::initialise_load_address() {
         m_load_address = 0;
 
-        if (is_exited() || m_elf.get_hdr().type != elf::et::dyn) {
+        if (is_exited() || !m_elf.is_pie()) {
             return;
         }
 
@@ -1817,7 +1798,7 @@ namespace scdbg {
             std::cerr << "error: no ELF image loaded\n";
             return;
         }
-        const bool is_pie = m_elf.get_hdr().type == elf::et::dyn;
+        const bool is_pie = m_elf.is_pie();
         std::cout << "PIE: " << (is_pie ? "enabled" : "disabled") << " ("
                   << (is_pie ? "ET_DYN" : "ET_EXEC") << ")\n";
         std::cout << "base: 0x" << std::hex << m_load_address << std::dec << "\n";
@@ -1876,23 +1857,16 @@ namespace scdbg {
             if (!mod->elf.valid()) {
                 continue;
             }
-            for (const auto &section : mod->elf.sections()) {
-                if (section.get_hdr().type != elf::sht::symtab &&
-                    section.get_hdr().type != elf::sht::dynsym) {
+            for (const auto &entry : mod->elf.symbols()) {
+                if (entry.name != name && (!pretty_name || demangle(entry.name) != name)) {
                     continue;
                 }
-                for (const auto &entry : section.as_symtab()) {
-                    if (entry.get_name() != name && (!pretty_name || demangle(entry.get_name()) != name)) {
-                        continue;
-                    }
-                    const auto &data = entry.get_data();
-                    if (data.value == 0) {
-                        continue;
-                    }
-                    symbols.push_back(symbol{to_symbol_type(data.type()), demangle(entry.get_name()),
-                                             mod->relocate(data.value), data.size,
-                                             mod->basename()});
+                if (entry.value == 0) {
+                    continue;
                 }
+                symbols.push_back(symbol{entry.type, demangle(entry.name),
+                                         mod->relocate(entry.value), entry.size,
+                                         mod->basename()});
             }
         }
         return symbols;

@@ -4,7 +4,6 @@
 #include <cerrno>
 #include <cstdlib>
 #include <cstring>
-#include <fcntl.h>
 #include <limits.h>
 #include <unistd.h>
 
@@ -35,11 +34,8 @@ namespace scdbg {
     }
 
     bool module::has_debug_section() const {
-        if (!elf.valid())
-            return false;
-        const auto &info = elf.get_section(".debug_info");
-        const auto &compressed = elf.get_section(".zdebug_info");
-        return (info.valid() && info.size() > 0) || (compressed.valid() && compressed.size() > 0);
+        return elf.valid() &&
+               (elf.has_section(".debug_info") || elf.has_section(".zdebug_info"));
     }
 
     std::string module::basename() const {
@@ -48,7 +44,7 @@ namespace scdbg {
     }
 
     void address_space::refresh(pid_t pid, const std::string &main_path,
-                                std::uintptr_t main_base, const elf::elf &main_elf,
+                                std::uintptr_t main_base, const elf_image &main_elf,
                                 const std::shared_ptr<debug_info> &main_debug) {
         m_main_real = real_path(main_path);
 
@@ -120,12 +116,8 @@ namespace scdbg {
                 mod->elf = main_elf;
                 mod->debug = main_debug;
             } else {
-                const int fd = open(group.path.c_str(), O_RDONLY);
-                if (fd < 0) {
-                    continue;
-                }
                 try {
-                    mod->elf = elf::elf{elf::create_mmap_loader(fd)};
+                    mod->elf = elf_image::open(group.path);
                 } catch (const std::exception &) {
                     continue;
                 }
@@ -177,36 +169,28 @@ namespace scdbg {
         return nullptr;
     }
 
-    bool find_elf_symbol(const elf::elf &image, std::uint64_t link_addr, symbol &out,
+    bool find_elf_symbol(const elf_image &image, std::uint64_t link_addr, symbol &out,
                          std::uint64_t &offset) {
         bool found = false;
-        for (const auto &section : image.sections()) {
-            if (section.get_hdr().type != elf::sht::symtab &&
-                section.get_hdr().type != elf::sht::dynsym) {
+        for (const auto &entry : image.symbols()) {
+            if (entry.type != symbol_type::func && entry.type != symbol_type::notype) {
                 continue;
             }
-            for (const auto &sym : section.as_symtab()) {
-                const auto &data = sym.get_data();
-                if (data.type() != elf::stt::func && data.type() != elf::stt::notype) {
+            if (entry.value == 0 || link_addr < entry.value) {
+                continue;
+            }
+            if (entry.size != 0) {
+                if (link_addr >= entry.value + entry.size) {
                     continue;
                 }
-                if (data.value == 0 || link_addr < data.value) {
-                    continue;
-                }
-                if (data.size != 0) {
-                    if (link_addr >= data.value + data.size) {
-                        continue;
-                    }
-                } else if (link_addr != data.value) {
-                    continue;
-                }
+            } else if (link_addr != entry.value) {
+                continue;
+            }
 
-                if (!found || data.value > out.addr) {
-                    out = symbol{to_symbol_type(data.type()), sym.get_name(), data.value,
-                                 data.size, ""};
-                    offset = link_addr - data.value;
-                    found = true;
-                }
+            if (!found || entry.value > out.addr) {
+                out = symbol{entry.type, entry.name, entry.value, entry.size, ""};
+                offset = link_addr - entry.value;
+                found = true;
             }
         }
         return found;

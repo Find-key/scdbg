@@ -41,7 +41,7 @@
 
 ### Changed
 
-- libelfin 仅保留 ELF reader，不再编译或链接旧 DWARF reader；系统 libdw 作为必需依赖，CI 安装 libdw-dev/libelf-dev/pkg-config。示例使用编译器默认 DWARF 版本。
+- 已通过内部 `elf_image`（基于系统 `libelf`）彻底替换并移除 `ext/libelfin`，消除公共头文件泄漏与异常路径 fd 泄漏；系统 `libdw` / `libelf` 通过 `pkg-config` 链接，示例使用编译器默认 DWARF 版本。
 
 - `x` / `tele` / `watch` / `awatch` 的地址参数统一复用表达式引擎，支持 `&x`、`n1.next`、`arr`、`$rsp+8`。
 - 可执行文件、CMake 项目名、C++ 命名空间（`scdbg`）、构建选项（`SCDBG_*`）与测试目标已全部统一为 `scdbg`；`--version`、提示符、usage 和集成测试参数（`--scdbg`）同步更新。
@@ -80,7 +80,7 @@
 
 - **新增** elfutils libdw / libdwfl（LGPLv3+ / GPLv2+），通过 pkg-config 作为必需系统依赖，负责 DWARF2–5 与 CFI 栈展开。
 - **新增** Capstone 4.x/5.x（BSD-3），系统库优先，FetchContent 固定 5.0.3，CI 安装 `libcapstone-dev`。
-- **保留** libelfin（MIT，仅保留 ELF reader；旧 DWARF reader 已由 libdw 替换）和 linenoise（BSD-2）。
+- **保留** linenoise（BSD-2）；vendored `ext/libelfin` 已完全移除，由系统 `libelf` 替换。
 - 依赖策略、许可证与构建开关见 `docs/DEPENDENCIES.md`。
 
 ### Known limitations

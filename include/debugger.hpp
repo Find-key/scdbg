@@ -4,12 +4,11 @@
 #include "breakpoint.hpp"
 #include "command.hpp"
 #include "context.hpp"
+#include "elf_image.hpp"
 #include "module.hpp"
 #include "symbol.hpp"
 #include "target.hpp"
 #include "unwinder.hpp"
-
-#include <elf++.hh>
 
 #include <csignal>
 #include <cstdint>
@@ -113,7 +112,7 @@ namespace scdbg {
         std::string symbolize(std::uint64_t runtime_addr);
 
         target &get_target() { return *m_target; }
-        const elf::elf &elf_image() const { return m_elf; }
+        const scdbg::elf_image &main_elf() const { return m_elf; }
         std::uint64_t load_address() const { return m_load_address; }
         std::vector<memory_region> regions() const { return m_target->regions(); }
         pid_t get_pid() const { return m_pid; }
@@ -155,7 +154,7 @@ namespace scdbg {
         std::vector<std::string> m_command_lines;
 
         std::shared_ptr<debug_info> m_debug;
-        elf::elf m_elf;
+        scdbg::elf_image m_elf;
         address_space m_modules;
 
         std::uint64_t m_load_address{0};

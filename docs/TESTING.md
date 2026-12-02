@@ -222,7 +222,7 @@ g++ -g0 -O0 examples/hello.cpp -o /tmp/hello0
 
 ### 单元测试
 
-在 `tests/unit/test_utils.cpp` 里加 `check(...)`；它只链接 `utils.cpp` / `cli.cpp` / `command.cpp`，不依赖 libelfin 或 Capstone，适合放纯函数测试。
+在 `tests/unit/test_utils.cpp` 里加 `check(...)`；它只链接 `utils.cpp` / `cli.cpp` / `command.cpp`，不依赖 `libelf`、`libdw` 或 Capstone，适合放纯函数测试。
 
 ## 6. CI
 
@@ -245,21 +245,19 @@ gcc -std=gnu99 -O2 -w -Iext/linenoise -c ext/linenoise/linenoise.c -o build/revi
 
 # 不带 Capstone
 g++ -std=c++14 -Wall -Wextra -g -O0 \
-    -Iinclude -Iext/linenoise -Iext/libelfin -Iext/libelfin/elf  \
+    -Iinclude -Iext/linenoise \
     src/*.cpp build/review/linenoise.o \
     -o build/review/scdbg \
-    -Lext/libelfin/elf -lelf++ $(pkg-config --cflags --libs libdw) \
-    -Wl,-rpath,$PWD/ext/libelfin/elf
+    $(pkg-config --cflags --libs libdw libelf)
 
 # 带 Capstone 静态库（路径按你的安装位置调整）
 g++ -std=c++14 -Wall -Wextra -g -O0 \
     -DSCDBG_HAVE_CAPSTONE=1 \
     -Iinclude -I"$CAPSTONE_PREFIX/include" \
-    -Iext/linenoise -Iext/libelfin -Iext/libelfin/elf  \
+    -Iext/linenoise \
     src/*.cpp build/review/linenoise.o "$CAPSTONE_PREFIX/lib/libcapstone.a" \
     -o build/review/scdbg \
-    -Lext/libelfin/elf -lelf++ $(pkg-config --cflags --libs libdw) \
-    -Wl,-rpath,$PWD/ext/libelfin/elf
+    $(pkg-config --cflags --libs libdw libelf)
 
 # 单元测试
 g++ -std=c++14 -Wall -Wextra -g -O0 -Iinclude \
@@ -286,7 +284,6 @@ python3 tests/integration/ctrl_c.py --scdbg ./build/review/scdbg
 - **`cmake: command not found`**：用第 7 节的手工构建，或先安装 CMake。
 - **CMake 报 `CMakeCache.txt` 路径不一致**：旧的 `build/` 是从别的绝对路径配置的。删掉 `build/CMakeCache.txt`、`build/CMakeFiles`、`build/Makefile`、`build/cmake_install.cmake` 后重新 `cmake -B build` 即可；不要为了绕开 cache 长期改用 `build/xxx` 之类的临时目录。
 - **attach 报 `Operation not permitted`**：Yama `ptrace_scope`；用 `PR_SET_PTRACER` 或 `sudo sysctl kernel.yama.ptrace_scope=0`。
-- **`libelf++.so` 找不到**：从仓库根目录运行，或设置 `LD_LIBRARY_PATH=ext/libelfin/elf`；手工构建已加 rpath。
 - **ASan 报泄漏**：集成 harness 已设置 `ASAN_OPTIONS=detect_leaks=0`；手工运行请照做。
 - **源码行显示不出来**：`break file:line` 的 `file` 是按 DWARF CU 路径的**后缀**匹配；用 `stacktest.cpp:12` 或完整绝对路径。源码文件被移动/删除时只能显示地址。
 - **`x/i` 显示原始字节**：说明二进制没有 Capstone；用 `cmake -B build`（系统/FetchContent）或手工加 `-DSCDBG_HAVE_CAPSTONE=1`。

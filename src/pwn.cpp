@@ -187,32 +187,26 @@ namespace scdbg {
         };
 
         bool collect_plt_relocs(debugger &dbg, std::vector<plt_reloc> &out, std::string &error) {
-            const auto &elf = dbg.elf_image();
-            const auto &rela = elf.get_section(".rela.plt");
-            const auto &dynsym_section = elf.get_section(".dynsym");
+            const auto &elf = dbg.main_elf();
+            const auto rela = elf.get_section(".rela.plt");
 
-            if (!rela.valid() || rela.data() == nullptr) {
+            if (!rela.valid()) {
                 error = "no .rela.plt section (statically linked or stripped?)";
                 return false;
             }
-            if (!dynsym_section.valid()) {
+            if (!elf.has_section(".dynsym")) {
                 error = "no .dynsym section";
                 return false;
             }
 
-            std::vector<elf::sym> dynamic_symbols;
-            for (const auto &symbol : dynsym_section.as_symtab()) {
-                dynamic_symbols.push_back(symbol);
-            }
-
-            const auto *data = static_cast<const unsigned char *>(rela.data());
+            const auto &dynamic_symbols = elf.dynamic_symbols();
             constexpr std::size_t kRelaSize = 24;
-            for (std::size_t offset = 0; offset + kRelaSize <= rela.size();
+            for (std::size_t offset = 0; offset + kRelaSize <= rela.size;
                  offset += kRelaSize) {
                 std::uint64_t r_offset = 0;
                 std::uint64_t r_info = 0;
-                std::memcpy(&r_offset, data + offset, sizeof(r_offset));
-                std::memcpy(&r_info, data + offset + 8, sizeof(r_info));
+                std::memcpy(&r_offset, rela.data + offset, sizeof(r_offset));
+                std::memcpy(&r_info, rela.data + offset + 8, sizeof(r_info));
 
                 const std::uint32_t symbol_index = static_cast<std::uint32_t>(r_info >> 32);
                 const std::uint32_t type = static_cast<std::uint32_t>(r_info & 0xffffffffU);
@@ -224,7 +218,7 @@ namespace scdbg {
                 }
 
                 plt_reloc relocation;
-                relocation.name = dynamic_symbols[symbol_index].get_name();
+                relocation.name = dynamic_symbols[symbol_index].name;
                 if (relocation.name.empty()) {
                     relocation.name = "<unnamed>";
                 }
@@ -610,14 +604,14 @@ namespace scdbg {
         std::vector<plt_entry> entries;
 
         for (const char *section_name : {".plt", ".plt.sec"}) {
-            const auto &section = dbg.elf_image().get_section(section_name);
-            if (!section.valid() || section.data() == nullptr || section.size() < 6) {
+            const auto section = dbg.main_elf().get_section(section_name);
+            if (!section.valid() || section.size < 6) {
                 continue;
             }
 
-            const auto *bytes = static_cast<const unsigned char *>(section.data());
-            const std::uint64_t section_addr = section.get_hdr().addr;
-            const std::size_t size = section.size();
+            const unsigned char *bytes = section.data;
+            const std::uint64_t section_addr = section.addr;
+            const std::size_t size = section.size;
 
             for (std::size_t i = 0; i + 6 <= size; ++i) {
                 if (bytes[i] != 0xff || bytes[i + 1] != 0x25) {
@@ -663,33 +657,29 @@ namespace scdbg {
     }
 
     void print_checksec(debugger &dbg) {
-        const auto &elf = dbg.elf_image();
-        const auto &header = elf.get_hdr();
+        const auto &elf = dbg.main_elf();
 
-        const bool pie = header.type == elf::et::dyn;
+        const bool pie = elf.is_pie();
         bool nx = true;
         bool relro = false;
 
         for (const auto &segment : elf.segments()) {
-            const std::uint32_t type = static_cast<std::uint32_t>(segment.get_hdr().type);
-            const std::uint32_t flags = static_cast<std::uint32_t>(segment.get_hdr().flags);
-            if (type == PT_GNU_STACK) {
-                nx = (flags & PF_X) == 0;
+            if (segment.type == PT_GNU_STACK) {
+                nx = (segment.flags & PF_X) == 0;
             }
-            if (type == PT_GNU_RELRO) {
+            if (segment.type == PT_GNU_RELRO) {
                 relro = true;
             }
         }
 
         bool bind_now = false;
-        const auto &dynamic = elf.get_section(".dynamic");
-        if (dynamic.valid() && dynamic.data() != nullptr) {
-            const auto *data = static_cast<const unsigned char *>(dynamic.data());
-            for (std::size_t offset = 0; offset + 16 <= dynamic.size(); offset += 16) {
+        const auto dynamic = elf.get_section(".dynamic");
+        if (dynamic.valid()) {
+            for (std::size_t offset = 0; offset + 16 <= dynamic.size; offset += 16) {
                 std::int64_t tag = 0;
                 std::uint64_t value = 0;
-                std::memcpy(&tag, data + offset, sizeof(tag));
-                std::memcpy(&value, data + offset + 8, sizeof(value));
+                std::memcpy(&tag, dynamic.data + offset, sizeof(tag));
+                std::memcpy(&value, dynamic.data + offset + 8, sizeof(value));
                 if (tag == DT_NULL) {
                     break;
                 }
@@ -702,26 +692,19 @@ namespace scdbg {
 
         bool canary = false;
         bool fortify = false;
-        for (const auto &section : elf.sections()) {
-            if (section.get_hdr().type != elf::sht::symtab &&
-                section.get_hdr().type != elf::sht::dynsym) {
-                continue;
+        for (const auto &sym : elf.symbols()) {
+            if (sym.name == "__stack_chk_fail") {
+                canary = true;
             }
-            for (const auto &symbol : section.as_symtab()) {
-                const std::string name = symbol.get_name();
-                if (name == "__stack_chk_fail") {
-                    canary = true;
-                }
-                if (name.size() > 4 && name.compare(name.size() - 4, 4, "_chk") == 0) {
-                    fortify = true;
-                }
+            if (sym.name.size() > 4 && sym.name.compare(sym.name.size() - 4, 4, "_chk") == 0) {
+                fortify = true;
             }
         }
 
+        const std::uint16_t machine = elf.machine();
         std::cout << "checksec:\n";
         std::cout << "  Arch:     "
-                  << (header.machine == 62 ? "amd64"
-                                           : std::to_string(static_cast<int>(header.machine)))
+                  << (machine == 62 ? "amd64" : std::to_string(static_cast<int>(machine)))
                   << "\n";
         std::cout << "  RELRO:    "
                   << (relro ? (bind_now ? "Full RELRO" : "Partial RELRO") : "No RELRO") << "\n";

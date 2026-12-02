@@ -1,5 +1,7 @@
 #include "symbol.hpp"
 
+#include <elf.h>
+
 namespace scdbg {
     std::string to_string(symbol_type st) {
         switch (st) {
@@ -18,17 +20,17 @@ namespace scdbg {
         }
     }
 
-    symbol_type to_symbol_type(elf::stt sym) {
-        switch (sym) {
-        case elf::stt::notype:
+    symbol_type to_symbol_type(unsigned elf_stt) {
+        switch (elf_stt) {
+        case STT_NOTYPE:
             return symbol_type::notype;
-        case elf::stt::object:
+        case STT_OBJECT:
             return symbol_type::object;
-        case elf::stt::func:
+        case STT_FUNC:
             return symbol_type::func;
-        case elf::stt::section:
+        case STT_SECTION:
             return symbol_type::section;
-        case elf::stt::file:
+        case STT_FILE:
             return symbol_type::file;
         default:
             return symbol_type::notype;
