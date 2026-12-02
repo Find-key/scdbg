@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <climits>
 #include <csignal>
 #include <cstring>
 #include <elf.h>
@@ -65,10 +66,24 @@ namespace scdbg {
         }
     } // namespace
 
-    ptrace_target::ptrace_target(pid_t pid) : m_pid{pid}, m_alive{true}, m_attached{false} {}
+    struct ptrace_target::regs_cache {
+        bool valid{false};
+        user_regs_struct regs{};
+    };
+
+    ptrace_target::ptrace_target(pid_t pid)
+        : m_pid{pid}, m_alive{true}, m_attached{false}, m_regs_cache{new regs_cache()} {}
 
     ptrace_target::ptrace_target(pid_t pid, bool attached)
-        : m_pid{pid}, m_alive{true}, m_attached{attached} {}
+        : m_pid{pid}, m_alive{true}, m_attached{attached}, m_regs_cache{new regs_cache()} {}
+
+    ptrace_target::~ptrace_target() = default;
+
+    void ptrace_target::invalidate_register_cache() {
+        if (m_regs_cache) {
+            m_regs_cache->valid = false;
+        }
+    }
 
     std::unique_ptr<ptrace_target> ptrace_target::attach(pid_t pid, std::string &error) {
         if (ptrace(PTRACE_ATTACH, pid, nullptr, nullptr) == -1) {
@@ -119,6 +134,30 @@ namespace scdbg {
     }
 
     bool ptrace_target::read_memory(std::uintptr_t addr, void *buf, std::size_t len) {
+        if (!m_alive) {
+            return false;
+        }
+        if (len == 0) {
+            return true;
+        }
+        if (buf == nullptr) {
+            return false;
+        }
+        if (!m_vm_readv_disabled && len <= static_cast<std::size_t>(SSIZE_MAX)) {
+            struct iovec local_iov {
+                buf, len
+            };
+            struct iovec remote_iov {
+                reinterpret_cast<void *>(addr), len
+            };
+            const ssize_t nread = ::process_vm_readv(m_pid, &local_iov, 1, &remote_iov, 1, 0);
+            if (nread == static_cast<ssize_t>(len)) {
+                return true;
+            }
+            if (nread == -1 && (errno == ENOSYS || errno == EPERM)) {
+                m_vm_readv_disabled = true;
+            }
+        }
         const std::size_t word_size = sizeof(long);
         std::size_t done = 0;
         while (done < len) {
@@ -160,12 +199,17 @@ namespace scdbg {
     }
 
     bool ptrace_target::read_register(reg r, std::uint64_t &value) {
-        if (!m_alive) {
+        if (!m_alive || !m_regs_cache) {
             return false;
         }
-        user_regs_struct regs;
-        unsigned long long *field = register_field(regs, r);
-        if (!field || !read_regs(m_pid, regs)) {
+        if (!m_regs_cache->valid) {
+            if (!read_regs(m_pid, m_regs_cache->regs)) {
+                return false;
+            }
+            m_regs_cache->valid = true;
+        }
+        unsigned long long *field = register_field(m_regs_cache->regs, r);
+        if (!field) {
             return false;
         }
         value = static_cast<std::uint64_t>(*field);
@@ -173,22 +217,30 @@ namespace scdbg {
     }
 
     bool ptrace_target::write_register(reg r, std::uint64_t value) {
-        if (!m_alive) {
+        if (!m_alive || !m_regs_cache) {
             return false;
         }
-        user_regs_struct regs;
-        unsigned long long *field = register_field(regs, r);
-        if (!field || !read_regs(m_pid, regs)) {
+        if (!m_regs_cache->valid) {
+            if (!read_regs(m_pid, m_regs_cache->regs)) {
+                return false;
+            }
+            m_regs_cache->valid = true;
+        }
+        user_regs_struct updated = m_regs_cache->regs;
+        unsigned long long *field = register_field(updated, r);
+        if (!field) {
             return false;
         }
         *field = static_cast<unsigned long long>(value);
-        return write_regs(m_pid, regs);
+        invalidate_register_cache();
+        return write_regs(m_pid, updated);
     }
 
     bool ptrace_target::resume(resume_mode mode, const signal_delivery &sig) {
         if (!m_alive) {
             return false;
         }
+        invalidate_register_cache();
         const long request = mode == resume_mode::step_insn ? PTRACE_SINGLESTEP : PTRACE_CONT;
         const long data = sig.pass ? sig.signo : 0;
         return ptrace(static_cast<enum __ptrace_request>(request), m_pid, nullptr,
@@ -196,6 +248,7 @@ namespace scdbg {
     }
 
     bool ptrace_target::wait(stop_event &event) {
+        invalidate_register_cache();
         if (m_has_pending) {
             event = m_pending;
             m_has_pending = false;
@@ -276,6 +329,7 @@ namespace scdbg {
         if (!m_alive) {
             return false;
         }
+        invalidate_register_cache();
         if (ptrace(PTRACE_DETACH, m_pid, nullptr, nullptr) == -1) {
             return false;
         }
@@ -287,6 +341,7 @@ namespace scdbg {
         if (!m_alive) {
             return true;
         }
+        invalidate_register_cache();
         if (::kill(m_pid, SIGKILL) == -1 && errno != ESRCH) {
             return false;
         }

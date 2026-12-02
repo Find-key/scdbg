@@ -77,7 +77,7 @@ namespace scdbg {
     class ptrace_target : public target {
     public:
         explicit ptrace_target(pid_t pid);
-        ~ptrace_target() override = default;
+        ~ptrace_target() override;
 
         // 附加到一个已存在的进程，并消费 PTRACE_ATTACH 产生的初始 stop。
         static std::unique_ptr<ptrace_target> attach(pid_t pid, std::string &error);
@@ -108,12 +108,16 @@ namespace scdbg {
 
     private:
         explicit ptrace_target(pid_t pid, bool attached);
+        void invalidate_register_cache();
 
+        struct regs_cache;
         pid_t m_pid{-1};
         bool m_alive{true};
         bool m_attached{false};
         bool m_has_pending{false};
         stop_event m_pending;
+        std::unique_ptr<regs_cache> m_regs_cache;
+        bool m_vm_readv_disabled{false};
     };
 } // namespace scdbg
 
