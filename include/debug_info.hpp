@@ -47,7 +47,16 @@ namespace scdbg {
 
     // Purely data-facing type graph. It deliberately contains no libdw types.
     struct type_info {
-        enum class kind { base, pointer, array, struct_type, union_type, enum_type, alias, unknown };
+        enum class kind {
+            base,
+            pointer,
+            array,
+            struct_type,
+            union_type,
+            enum_type,
+            alias,
+            unknown
+        };
         kind type = kind::unknown;
         std::string name;
         std::size_t size = 0;

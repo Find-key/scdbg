@@ -23,10 +23,10 @@ namespace scdbg {
 
     struct stop_event {
         enum class kind {
-            trap,      // SIGTRAP: breakpoint / exec stop / int3
-            step,      // single-step completed
+            trap, // SIGTRAP: breakpoint / exec stop / int3
+            step, // single-step completed
             watchpoint,
-            signal,    // other signal
+            signal, // other signal
             exited,
             signalled,
             unknown

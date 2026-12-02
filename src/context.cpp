@@ -30,9 +30,8 @@ namespace scdbg {
             };
 
             if (color) {
-                std::cout << "\033[2m" << repeat_bar(left) << "\033[0m "
-                          << "\033[1;36m" << label << "\033[0m "
-                          << "\033[2m" << repeat_bar(right) << "\033[0m\n";
+                std::cout << "\033[2m" << repeat_bar(left) << "\033[0m " << "\033[1;36m" << label
+                          << "\033[0m " << "\033[2m" << repeat_bar(right) << "\033[0m\n";
             } else {
                 std::cout << repeat_bar(left) << " " << label << " " << repeat_bar(right) << "\n";
             }
@@ -58,8 +57,8 @@ namespace scdbg {
                 const auto val = get_register_value(t, entry.r);
                 const int key = static_cast<int>(entry.r);
                 current[key] = val;
-                const bool changed = cfg.has_prev_regs && cfg.prev_regs.count(key) &&
-                                     cfg.prev_regs[key] != val;
+                const bool changed =
+                    cfg.has_prev_regs && cfg.prev_regs.count(key) && cfg.prev_regs[key] != val;
 
                 if (changed) {
                     if (cfg.color)
@@ -80,8 +79,8 @@ namespace scdbg {
             const auto rflags = get_register_value(t, reg::rflags);
             const int fkey = static_cast<int>(reg::rflags);
             current[fkey] = rflags;
-            const bool fchanged = cfg.has_prev_regs && cfg.prev_regs.count(fkey) &&
-                                  cfg.prev_regs[fkey] != rflags;
+            const bool fchanged =
+                cfg.has_prev_regs && cfg.prev_regs.count(fkey) && cfg.prev_regs[fkey] != rflags;
             if (fchanged) {
                 std::cout << (cfg.color ? "\033[1;31m*EFLAGS\033[0m " : "*EFLAGS ");
             } else {
@@ -108,8 +107,8 @@ namespace scdbg {
     } // namespace
 
     bool is_valid_context_section(const std::string &name) {
-        return name == "regs" || name == "disasm" || name == "source" ||
-               name == "stack" || name == "backtrace";
+        return name == "regs" || name == "disasm" || name == "source" || name == "stack" ||
+               name == "backtrace";
     }
 
     bool is_setting_keyword(const std::string &word) {
@@ -121,8 +120,7 @@ namespace scdbg {
                        const std::vector<std::string> &override_sections) {
         if (cfg.context_clear)
             std::cout << "\033[2J\033[H";
-        const auto &sections =
-            override_sections.empty() ? cfg.context_sections : override_sections;
+        const auto &sections = override_sections.empty() ? cfg.context_sections : override_sections;
         for (const auto &section : sections) {
             if (section == "regs") {
                 print_banner("REGISTERS", cfg.color);
@@ -143,8 +141,7 @@ namespace scdbg {
         }
     }
 
-    void print_config(const debugger_config &cfg, std::ostream &out,
-                      const std::string &option) {
+    void print_config(const debugger_config &cfg, std::ostream &out, const std::string &option) {
         auto join_sections = [&]() {
             std::string s;
             for (std::size_t i = 0; i < cfg.context_sections.size(); ++i) {

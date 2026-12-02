@@ -21,15 +21,14 @@ namespace scdbg {
 
     struct command_spec {
         command_spec() = default;
-        command_spec(std::string name_in, std::vector<std::string> aliases_in,
-                     std::string usage_in, std::string summary_in,
-                     std::vector<std::string> subcommands_in = {},
+        command_spec(std::string name_in, std::vector<std::string> aliases_in, std::string usage_in,
+                     std::string summary_in, std::vector<std::string> subcommands_in = {},
                      bool allow_exited_in = false, bool completes_symbols_in = false,
                      command_handler handler_in = {})
-            : name{std::move(name_in)}, aliases{std::move(aliases_in)},
-              usage{std::move(usage_in)}, summary{std::move(summary_in)},
-              subcommands{std::move(subcommands_in)}, allow_exited{allow_exited_in},
-              completes_symbols{completes_symbols_in}, handler{std::move(handler_in)} {}
+            : name{std::move(name_in)}, aliases{std::move(aliases_in)}, usage{std::move(usage_in)},
+              summary{std::move(summary_in)}, subcommands{std::move(subcommands_in)},
+              allow_exited{allow_exited_in}, completes_symbols{completes_symbols_in},
+              handler{std::move(handler_in)} {}
 
         std::string name;
         std::vector<std::string> aliases;
@@ -56,9 +55,8 @@ namespace scdbg {
         bool allowed_when_exited(const std::string &token) const;
 
         // Tab completion for commands, subcommands, and optional symbol candidates.
-        std::vector<std::string> complete(
-            const std::string &line,
-            const std::vector<std::string> &symbols = {}) const;
+        std::vector<std::string> complete(const std::string &line,
+                                          const std::vector<std::string> &symbols = {}) const;
 
         // Print summary of all commands, or detailed help for one command/alias.
         bool print_help(std::ostream &out, const std::string &topic = "") const;

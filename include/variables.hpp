@@ -14,7 +14,6 @@ namespace scdbg {
         uint64_t address;
     };
 
-
     std::vector<variable_info> collect_local_variables(debugger &dbg, uint64_t runtime_pc,
                                                        uint64_t frame_base);
 

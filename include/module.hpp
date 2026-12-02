@@ -25,9 +25,7 @@ namespace scdbg {
 
         bool contains(std::uintptr_t runtime_addr) const;
         std::uintptr_t relocate(std::uint64_t link_addr) const { return base + link_addr; }
-        std::uint64_t unrelocate(std::uintptr_t runtime_addr) const {
-            return runtime_addr - base;
-        }
+        std::uint64_t unrelocate(std::uintptr_t runtime_addr) const { return runtime_addr - base; }
         std::string basename() const;
         bool has_debug_section() const;
     };
@@ -36,8 +34,7 @@ namespace scdbg {
     class address_space {
     public:
         void refresh(pid_t pid, const std::string &main_path, std::uintptr_t main_base,
-                     const elf_image &main_elf,
-                     const std::shared_ptr<debug_info> &main_debug);
+                     const elf_image &main_elf, const std::shared_ptr<debug_info> &main_debug);
 
         module *find(std::uintptr_t runtime_addr);
         const module *find(std::uintptr_t runtime_addr) const;

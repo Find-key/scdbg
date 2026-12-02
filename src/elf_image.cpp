@@ -103,11 +103,17 @@ namespace scdbg {
         return image;
     }
 
-    bool elf_image::valid() const { return m_impl != nullptr && m_impl->elf != nullptr; }
+    bool elf_image::valid() const {
+        return m_impl != nullptr && m_impl->elf != nullptr;
+    }
 
-    bool elf_image::is_pie() const { return valid() && m_impl->ehdr.e_type == ET_DYN; }
+    bool elf_image::is_pie() const {
+        return valid() && m_impl->ehdr.e_type == ET_DYN;
+    }
 
-    std::uint16_t elf_image::machine() const { return valid() ? m_impl->ehdr.e_machine : 0; }
+    std::uint16_t elf_image::machine() const {
+        return valid() ? m_impl->ehdr.e_machine : 0;
+    }
 
     bool elf_image::has_section(const std::string &name) const {
         if (!valid()) {

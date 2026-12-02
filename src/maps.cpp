@@ -42,8 +42,8 @@ namespace scdbg {
 
             const std::string deleted = " (deleted)";
             if (entry.path.size() > deleted.size() &&
-                entry.path.compare(entry.path.size() - deleted.size(), deleted.size(),
-                                   deleted) == 0) {
+                entry.path.compare(entry.path.size() - deleted.size(), deleted.size(), deleted) ==
+                    0) {
                 entry.path.resize(entry.path.size() - deleted.size());
             }
 

@@ -20,33 +20,60 @@ namespace scdbg {
     namespace {
         unsigned long long *register_field(user_regs_struct &regs, reg r) {
             switch (r) {
-            case reg::rax: return &regs.rax;
-            case reg::rbx: return &regs.rbx;
-            case reg::rcx: return &regs.rcx;
-            case reg::rdx: return &regs.rdx;
-            case reg::rdi: return &regs.rdi;
-            case reg::rsi: return &regs.rsi;
-            case reg::rbp: return &regs.rbp;
-            case reg::rsp: return &regs.rsp;
-            case reg::r8: return &regs.r8;
-            case reg::r9: return &regs.r9;
-            case reg::r10: return &regs.r10;
-            case reg::r11: return &regs.r11;
-            case reg::r12: return &regs.r12;
-            case reg::r13: return &regs.r13;
-            case reg::r14: return &regs.r14;
-            case reg::r15: return &regs.r15;
-            case reg::rip: return &regs.rip;
-            case reg::rflags: return &regs.eflags;
-            case reg::cs: return &regs.cs;
-            case reg::orig_rax: return &regs.orig_rax;
-            case reg::fs_base: return &regs.fs_base;
-            case reg::gs_base: return &regs.gs_base;
-            case reg::fs: return &regs.fs;
-            case reg::gs: return &regs.gs;
-            case reg::ss: return &regs.ss;
-            case reg::ds: return &regs.ds;
-            case reg::es: return &regs.es;
+            case reg::rax:
+                return &regs.rax;
+            case reg::rbx:
+                return &regs.rbx;
+            case reg::rcx:
+                return &regs.rcx;
+            case reg::rdx:
+                return &regs.rdx;
+            case reg::rdi:
+                return &regs.rdi;
+            case reg::rsi:
+                return &regs.rsi;
+            case reg::rbp:
+                return &regs.rbp;
+            case reg::rsp:
+                return &regs.rsp;
+            case reg::r8:
+                return &regs.r8;
+            case reg::r9:
+                return &regs.r9;
+            case reg::r10:
+                return &regs.r10;
+            case reg::r11:
+                return &regs.r11;
+            case reg::r12:
+                return &regs.r12;
+            case reg::r13:
+                return &regs.r13;
+            case reg::r14:
+                return &regs.r14;
+            case reg::r15:
+                return &regs.r15;
+            case reg::rip:
+                return &regs.rip;
+            case reg::rflags:
+                return &regs.eflags;
+            case reg::cs:
+                return &regs.cs;
+            case reg::orig_rax:
+                return &regs.orig_rax;
+            case reg::fs_base:
+                return &regs.fs_base;
+            case reg::gs_base:
+                return &regs.gs_base;
+            case reg::fs:
+                return &regs.fs;
+            case reg::gs:
+                return &regs.gs;
+            case reg::ss:
+                return &regs.ss;
+            case reg::ds:
+                return &regs.ds;
+            case reg::es:
+                return &regs.es;
             }
             return nullptr;
         }
@@ -302,12 +329,15 @@ namespace scdbg {
         if (event.signal == SIGTRAP) {
             if (have_info && (info.si_code == TRAP_HWBKPT || info.si_code == TRAP_TRACE)) {
                 errno = 0;
-                const long dr6 = ptrace(PTRACE_PEEKUSER, m_pid, offsetof(struct user, u_debugreg[6]), nullptr);
-                if (dr6 == -1 && errno) return false;
+                const long dr6 =
+                    ptrace(PTRACE_PEEKUSER, m_pid, offsetof(struct user, u_debugreg[6]), nullptr);
+                if (dr6 == -1 && errno)
+                    return false;
                 if (ptrace(PTRACE_POKEUSER, m_pid, offsetof(struct user, u_debugreg[6]), 0) == -1)
                     return false;
                 event.watch_mask = static_cast<unsigned>(dr6) & 15U;
-                event.type = event.watch_mask ? stop_event::kind::watchpoint : stop_event::kind::step;
+                event.type =
+                    event.watch_mask ? stop_event::kind::watchpoint : stop_event::kind::step;
             } else {
                 event.type = stop_event::kind::trap;
             }
@@ -357,10 +387,13 @@ namespace scdbg {
     }
 
     bool ptrace_target::clear_watchpoint(int slot) {
-        if (!m_alive || slot < 0 || slot >= 4) return false;
+        if (!m_alive || slot < 0 || slot >= 4)
+            return false;
         errno = 0;
-        const long dr7 = ptrace(PTRACE_PEEKUSER, m_pid, offsetof(struct user, u_debugreg[7]), nullptr);
-        if (dr7 == -1 && errno) return false;
+        const long dr7 =
+            ptrace(PTRACE_PEEKUSER, m_pid, offsetof(struct user, u_debugreg[7]), nullptr);
+        if (dr7 == -1 && errno)
+            return false;
         const auto mask = (3UL << (slot * 2)) | (15UL << (16 + slot * 4));
         return ptrace(PTRACE_POKEUSER, m_pid, offsetof(struct user, u_debugreg[7]),
                       static_cast<unsigned long>(dr7) & ~mask) != -1;
@@ -368,17 +401,21 @@ namespace scdbg {
 
     bool ptrace_target::set_watchpoint(int slot, std::uintptr_t addr, unsigned size, bool access) {
         if (!m_alive || slot < 0 || slot >= 4 ||
-            (size != 1 && size != 2 && size != 4 && size != 8) || addr % size) return false;
+            (size != 1 && size != 2 && size != 4 && size != 8) || addr % size)
+            return false;
         errno = 0;
-        const long dr7 = ptrace(PTRACE_PEEKUSER, m_pid, offsetof(struct user, u_debugreg[7]), nullptr);
-        if (dr7 == -1 && errno) return false;
+        const long dr7 =
+            ptrace(PTRACE_PEEKUSER, m_pid, offsetof(struct user, u_debugreg[7]), nullptr);
+        if (dr7 == -1 && errno)
+            return false;
         const unsigned length = size == 8 ? 2 : size == 4 ? 3 : size == 2 ? 1 : 0;
         const unsigned control = (access ? 3U : 1U) | (length << 2);
         const auto mask = (3UL << (slot * 2)) | (15UL << (16 + slot * 4));
-        const auto updated = (static_cast<unsigned long>(dr7) & ~mask) |
-                             (1UL << (slot * 2)) | (static_cast<unsigned long>(control) << (16 + slot * 4));
+        const auto updated = (static_cast<unsigned long>(dr7) & ~mask) | (1UL << (slot * 2)) |
+                             (static_cast<unsigned long>(control) << (16 + slot * 4));
         const auto offset = offsetof(struct user, u_debugreg) + slot * sizeof(unsigned long long);
-        if (ptrace(PTRACE_POKEUSER, m_pid, offset, addr) == -1) return false;
+        if (ptrace(PTRACE_POKEUSER, m_pid, offset, addr) == -1)
+            return false;
         return ptrace(PTRACE_POKEUSER, m_pid, offsetof(struct user, u_debugreg[7]), updated) != -1;
     }
 

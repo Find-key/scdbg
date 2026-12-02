@@ -34,8 +34,7 @@ namespace scdbg {
     }
 
     bool module::has_debug_section() const {
-        return elf.valid() &&
-               (elf.has_section(".debug_info") || elf.has_section(".zdebug_info"));
+        return elf.valid() && (elf.has_section(".debug_info") || elf.has_section(".zdebug_info"));
     }
 
     std::string module::basename() const {
@@ -43,8 +42,8 @@ namespace scdbg {
         return slash == std::string::npos ? path : path.substr(slash + 1);
     }
 
-    void address_space::refresh(pid_t pid, const std::string &main_path,
-                                std::uintptr_t main_base, const elf_image &main_elf,
+    void address_space::refresh(pid_t pid, const std::string &main_path, std::uintptr_t main_base,
+                                const elf_image &main_elf,
                                 const std::shared_ptr<debug_info> &main_debug) {
         m_main_real = real_path(main_path);
 
@@ -54,10 +53,10 @@ namespace scdbg {
                 continue;
             }
 
-            auto it = std::find_if(groups.begin(), groups.end(),
-                                   [&mapping](const module_group &group) {
-                                       return group.path == mapping.path;
-                                   });
+            auto it =
+                std::find_if(groups.begin(), groups.end(), [&mapping](const module_group &group) {
+                    return group.path == mapping.path;
+                });
             if (it == groups.end()) {
                 module_group group;
                 group.path = mapping.path;
@@ -81,8 +80,7 @@ namespace scdbg {
         if (unchanged) {
             for (std::size_t i = 0; i < groups.size(); ++i) {
                 if (m_modules[i]->path != groups[i].path ||
-                    m_modules[i]->base != base_for(groups[i]) ||
-                    !m_modules[i]->elf.valid()) {
+                    m_modules[i]->base != base_for(groups[i]) || !m_modules[i]->elf.valid()) {
                     unchanged = false;
                     break;
                 }
@@ -97,12 +95,13 @@ namespace scdbg {
 
         for (const auto &group : groups) {
             auto old = std::find_if(old_modules.begin(), old_modules.end(),
-                [&](const std::unique_ptr<module> &candidate) {
-                    return candidate && candidate->path == group.path &&
-                           candidate->base == base_for(group) && candidate->elf.valid();
-                });
-            auto mod = old == old_modules.end()
-                ? std::unique_ptr<module>(new module()) : std::move(*old);
+                                    [&](const std::unique_ptr<module> &candidate) {
+                                        return candidate && candidate->path == group.path &&
+                                               candidate->base == base_for(group) &&
+                                               candidate->elf.valid();
+                                    });
+            auto mod =
+                old == old_modules.end() ? std::unique_ptr<module>(new module()) : std::move(*old);
             const bool cached = mod->elf.valid();
             mod->path = group.path;
             mod->base = base_for(group);

@@ -8,8 +8,8 @@
 #include <cstdint>
 #include <exception>
 #include <iostream>
-#include <string>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace scdbg {
@@ -46,9 +46,9 @@ namespace scdbg {
                 std::cout << " (in reg " << std::dec << variable.regnum << ")";
                 value = variable.value;
             }
-            if (size < sizeof(value)) value &= (std::uint64_t(1) << (size * 8)) - 1;
-            std::cout << " = 0x" << std::hex << value << " (" << std::dec << size
-                      << " bytes)\n";
+            if (size < sizeof(value))
+                value &= (std::uint64_t(1) << (size * 8)) - 1;
+            std::cout << " = 0x" << std::hex << value << " (" << std::dec << size << " bytes)\n";
         }
     } // namespace
 
@@ -58,11 +58,15 @@ namespace scdbg {
             (void)dbg.get_function_from_pc(pc);
             const auto &snapshot = dbg.stack_frames();
             if (snapshot.frames.empty())
-                throw std::runtime_error(snapshot.error.empty() ? "no current frame" : snapshot.error);
+                throw std::runtime_error(snapshot.error.empty() ? "no current frame"
+                                                                : snapshot.error);
             const auto &frame = snapshot.frames.front();
-            const auto variables = dbg.variables_at(frame.lookup_pc, frame.cfa_known ? frame.cfa : 0);
-            for (const auto &variable : variables) print_one_variable(dbg, variable);
-            if (variables.empty()) std::cout << "(no local variables at this scope)\n";
+            const auto variables =
+                dbg.variables_at(frame.lookup_pc, frame.cfa_known ? frame.cfa : 0);
+            for (const auto &variable : variables)
+                print_one_variable(dbg, variable);
+            if (variables.empty())
+                std::cout << "(no local variables at this scope)\n";
         } catch (const std::exception &e) {
             std::cout << "Cannot inspect variables: " << e.what() << ".\n";
         }
@@ -72,8 +76,7 @@ namespace scdbg {
                                                        uint64_t frame_base) {
         std::vector<variable_info> out;
         for (const auto &variable : dbg.variables_at(runtime_pc, frame_base)) {
-            if (variable.kind == debug_variable::location::memory &&
-                variable.has_cfa_offset)
+            if (variable.kind == debug_variable::location::memory && variable.has_cfa_offset)
                 out.push_back({variable.name, variable.cfa_offset, variable.address});
         }
         return out;

@@ -44,8 +44,7 @@ namespace scdbg {
                                });
         }
 
-        const memory_region *stack_region(const unwind_context &context,
-                                          std::uint64_t sp) {
+        const memory_region *stack_region(const unwind_context &context, std::uint64_t sp) {
             for (const auto &region : context.regions)
                 if (region.readable() && region.contains(sp))
                     return &region;
@@ -79,8 +78,7 @@ namespace scdbg {
             }
         }
 
-        bool read_memory(Dwfl *, Dwarf_Addr address, Dwarf_Word *word,
-                         void *arg) noexcept {
+        bool read_memory(Dwfl *, Dwarf_Addr address, Dwarf_Word *word, void *arg) noexcept {
             auto &context = *static_cast<unwind_context *>(arg);
             try {
                 if (context.process.read_memory(address, word, sizeof(*word)))
@@ -179,8 +177,8 @@ namespace scdbg {
                         return DWARF_CB_ABORT;
                     }
                 }
-                if (!frame.activation && previous.known[dwarf_rsp] &&
-                    frame.known[dwarf_rsp] && frame.sp < previous.sp) {
+                if (!frame.activation && previous.known[dwarf_rsp] && frame.known[dwarf_rsp] &&
+                    frame.sp < previous.sp) {
                     context.invalid_frame = true;
                     return DWARF_CB_ABORT;
                 }
@@ -204,16 +202,15 @@ namespace scdbg {
                 return false;
             GElf_Off offset = 0;
             GElf_Sym symbol{};
-            return dwfl_module_addrinfo(module, pc, &offset, &symbol,
-                                        nullptr, nullptr, nullptr) &&
+            return dwfl_module_addrinfo(module, pc, &offset, &symbol, nullptr, nullptr, nullptr) &&
                    offset == 0 && GELF_ST_TYPE(symbol.st_info) == STT_FUNC;
         }
 
         void entry_caller(unwind_context &context) {
             const auto current = context.result.frames.back();
             const auto *region = stack_region(context, current.sp);
-            if (!current.known[dwarf_rsp] || !region || (current.sp & 7) ||
-                region->end < 8 || current.sp > region->end - 8) {
+            if (!current.known[dwarf_rsp] || !region || (current.sp & 7) || region->end < 8 ||
+                current.sp > region->end - 8) {
                 context.invalid_frame = true;
                 return;
             }
@@ -259,9 +256,8 @@ namespace scdbg {
                     return;
                 const auto *region = stack_region(context, current.sp);
                 const auto bp = current.rbp;
-                if (!region || (bp & 7) || bp < current.sp ||
-                    bp - current.sp > max_frame_span || region->end < 16 ||
-                    bp > region->end - 16)
+                if (!region || (bp & 7) || bp < current.sp || bp - current.sp > max_frame_span ||
+                    region->end < 16 || bp > region->end - 16)
                     return;
                 std::array<std::uint64_t, 2> record{};
                 if (!context.process.read_memory(bp, record.data(), sizeof(record))) {
@@ -275,8 +271,8 @@ namespace scdbg {
                 // Zero is a valid terminator, but a nonzero predecessor must be
                 // an aligned, increasing pointer in the same stack mapping.
                 if (saved_bp != 0 &&
-                    ((saved_bp & 7) || saved_bp <= bp ||
-                     saved_bp - bp > max_frame_span || saved_bp > region->end - 16))
+                    ((saved_bp & 7) || saved_bp <= bp || saved_bp - bp > max_frame_span ||
+                     saved_bp > region->end - 16))
                     return;
                 const auto sp = bp + 16;
                 for (const auto &previous : context.result.frames)
@@ -314,13 +310,12 @@ namespace scdbg {
             result.truncated = true;
             return result;
         }
-        unwind_context context{process, result, {}, {},
-                               std::min(max_frames, hard_frame_limit)};
+        unwind_context context{process, result, {}, {}, std::min(max_frames, hard_frame_limit)};
         try {
             bool registers_failed = false;
             for (const auto &descriptor : g_register_descriptors) {
-                const int number = descriptor.r == reg::rip
-                                       ? static_cast<int>(dwarf_rip) : descriptor.dwarf_r;
+                const int number =
+                    descriptor.r == reg::rip ? static_cast<int>(dwarf_rip) : descriptor.dwarf_r;
                 if (number < 0 || number >= static_cast<int>(context.initial.registers.size()))
                     continue;
                 std::uint64_t value = 0;
@@ -365,16 +360,16 @@ namespace scdbg {
                 } else {
                     static const Dwfl_Thread_Callbacks thread_callbacks{
                         next_thread, get_thread, read_memory, initial_registers, nullptr, nullptr};
-                    if (!dwfl_attach_state(session.get(), nullptr, process.pid(),
-                                           &thread_callbacks, &context)) {
+                    if (!dwfl_attach_state(session.get(), nullptr, process.pid(), &thread_callbacks,
+                                           &context)) {
                         result.error = dwfl_error("Cannot initialize target unwind state: ");
                     } else {
                         ready = true;
                         // The initial frame has already been captured, but is
                         // emitted again by the iterator before caller frames.
                         result.frames.clear();
-                        status = dwfl_getthread_frames(session.get(), process.pid(),
-                                                       collect_frame, &context);
+                        status = dwfl_getthread_frames(session.get(), process.pid(), collect_frame,
+                                                       &context);
                         if (status < 0)
                             status_error = dwfl_error("Cannot unwind further: ");
                         if (result.frames.empty())

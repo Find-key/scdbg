@@ -29,9 +29,8 @@ namespace scdbg {
 #endif
     }
 
-    std::vector<disasm_instruction> disassemble(std::uint64_t address,
-                                                const std::uint8_t *code, std::size_t length,
-                                                std::size_t max_instructions) {
+    std::vector<disasm_instruction> disassemble(std::uint64_t address, const std::uint8_t *code,
+                                                std::size_t length, std::size_t max_instructions) {
         std::vector<disasm_instruction> result;
 #ifdef SCDBG_HAVE_CAPSTONE
         if (code == nullptr || length == 0 || max_instructions == 0) {

@@ -95,9 +95,10 @@ namespace scdbg {
                 auto type = value.type;
                 while (type && type->type == type_info::kind::alias && type->target)
                     type = type->target;
-                if (type && (type->type == type_info::kind::array ||
-                             type->type == type_info::kind::struct_type ||
-                             type->type == type_info::kind::union_type) &&
+                if (type &&
+                    (type->type == type_info::kind::array ||
+                     type->type == type_info::kind::struct_type ||
+                     type->type == type_info::kind::union_type) &&
                     value.address != 0)
                     out = value.address;
                 else
@@ -135,8 +136,8 @@ namespace scdbg {
             std::ostringstream os;
             switch (format) {
             case 'x':
-                os << "0x" << std::hex << std::setw(static_cast<int>(size * 2))
-                   << std::setfill('0') << value;
+                os << "0x" << std::hex << std::setw(static_cast<int>(size * 2)) << std::setfill('0')
+                   << value;
                 break;
             case 'd': {
                 std::int64_t signed_value;
@@ -201,8 +202,7 @@ namespace scdbg {
 
             const auto &dynamic_symbols = elf.dynamic_symbols();
             constexpr std::size_t kRelaSize = 24;
-            for (std::size_t offset = 0; offset + kRelaSize <= rela.size;
-                 offset += kRelaSize) {
+            for (std::size_t offset = 0; offset + kRelaSize <= rela.size; offset += kRelaSize) {
                 std::uint64_t r_offset = 0;
                 std::uint64_t r_info = 0;
                 std::memcpy(&r_offset, rela.data + offset, sizeof(r_offset));
@@ -288,22 +288,21 @@ namespace scdbg {
                     auto line = dbg.get_line_entry_from_pc(instruction.address);
                     if (!line.file.empty() &&
                         (line.line != last_line || line.file != last_source)) {
-                        std::cout << "   ; " << line.file << ":" << std::dec
-                                  << line.line << "\n";
+                        std::cout << "   ; " << line.file << ":" << std::dec << line.line << "\n";
                         last_line = line.line;
                         last_source = line.file;
                     }
                 } catch (const std::exception &) {
                 }
 
-                const bool here = instruction.address == pc ||
-                                  (pc > instruction.address &&
-                                   pc < instruction.address + instruction.size);
+                const bool here =
+                    instruction.address == pc ||
+                    (pc > instruction.address && pc < instruction.address + instruction.size);
                 const bool color = dbg.config().color;
                 if (color && here) {
                     std::cout << "\033[1;32m►  0x" << std::right << std::hex << std::setw(16)
-                              << std::setfill('0') << instruction.address << std::dec
-                              << "\033[0m  " << std::setfill(' ');
+                              << std::setfill('0') << instruction.address << std::dec << "\033[0m  "
+                              << std::setfill(' ');
                 } else {
                     std::cout << (here ? "-> " : "   ") << std::right << "0x" << std::hex
                               << std::setw(16) << std::setfill('0') << instruction.address
@@ -351,11 +350,9 @@ namespace scdbg {
                     const auto rflags = get_register_value(dbg.get_target(), reg::rflags);
                     const int taken = predict_conditional_jump(mnemonic, rflags);
                     if (taken == 1) {
-                        std::cout << (color ? "  \033[1;32m✔ JUMP TAKEN\033[0m"
-                                            : "  [JUMP TAKEN]");
+                        std::cout << (color ? "  \033[1;32m✔ JUMP TAKEN\033[0m" : "  [JUMP TAKEN]");
                     } else if (taken == 0) {
-                        std::cout << (color ? "  \033[2;31m✘ NOT TAKEN\033[0m"
-                                            : "  [NOT TAKEN]");
+                        std::cout << (color ? "  \033[2;31m✘ NOT TAKEN\033[0m" : "  [NOT TAKEN]");
                     }
                 }
                 std::cout << "\n";
@@ -474,9 +471,8 @@ namespace scdbg {
     void search_memory(debugger &dbg, const std::string &raw_pattern) {
         std::string pattern = raw_pattern;
         const bool quoted =
-            pattern.size() >= 2 &&
-            ((pattern.front() == '"' && pattern.back() == '"') ||
-             (pattern.front() == '\'' && pattern.back() == '\''));
+            pattern.size() >= 2 && ((pattern.front() == '"' && pattern.back() == '"') ||
+                                    (pattern.front() == '\'' && pattern.back() == '\''));
 
         std::vector<std::uint8_t> needle;
         if (quoted) {
@@ -529,8 +525,7 @@ namespace scdbg {
                     continue;
                 }
 
-                const std::size_t limit =
-                    std::min(available, read_length - needle.size() + 1);
+                const std::size_t limit = std::min(available, read_length - needle.size() + 1);
                 for (std::size_t i = 0; i < limit; ++i) {
                     if (std::memcmp(buffer.data() + i, needle.data(), needle.size()) != 0) {
                         continue;
@@ -643,11 +638,10 @@ namespace scdbg {
 
         std::sort(entries.begin(), entries.end(),
                   [](const plt_entry &a, const plt_entry &b) { return a.link < b.link; });
-        entries.erase(std::unique(entries.begin(), entries.end(),
-                                  [](const plt_entry &a, const plt_entry &b) {
-                                      return a.link == b.link;
-                                  }),
-                      entries.end());
+        entries.erase(
+            std::unique(entries.begin(), entries.end(),
+                        [](const plt_entry &a, const plt_entry &b) { return a.link == b.link; }),
+            entries.end());
 
         std::cout << "PLT entries (" << entries.size() << "):\n";
         for (const auto &entry : entries) {
@@ -704,8 +698,7 @@ namespace scdbg {
         const std::uint16_t machine = elf.machine();
         std::cout << "checksec:\n";
         std::cout << "  Arch:     "
-                  << (machine == 62 ? "amd64" : std::to_string(static_cast<int>(machine)))
-                  << "\n";
+                  << (machine == 62 ? "amd64" : std::to_string(static_cast<int>(machine))) << "\n";
         std::cout << "  RELRO:    "
                   << (relro ? (bind_now ? "Full RELRO" : "Partial RELRO") : "No RELRO") << "\n";
         std::cout << "  Stack:    " << (canary ? "Canary found" : "No canary found") << "\n";

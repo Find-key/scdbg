@@ -18,8 +18,7 @@ namespace scdbg {
 
         std::cout << std::left << std::setw(3) << "" << std::setw(34) << "address-range"
                   << std::setw(6) << "perms" << std::setw(10) << "offset" << std::setw(8) << "dev"
-                  << std::setw(8) << "inode"
-                  << "object" << std::endl;
+                  << std::setw(8) << "inode" << "object" << std::endl;
         std::cout << std::string(72, '-') << std::endl;
 
         for (const auto &entry : entries) {

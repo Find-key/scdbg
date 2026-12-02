@@ -13,8 +13,7 @@ namespace scdbg {
 
     class bp_location {
     public:
-        bp_location(target &t, std::uintptr_t addr)
-            : m_target{&t}, m_addr{addr} {}
+        bp_location(target &t, std::uintptr_t addr) : m_target{&t}, m_addr{addr} {}
 
         // 失败时抛 std::runtime_error（例如地址不可读 / 不可写）。
         void enable();
@@ -70,6 +69,7 @@ namespace scdbg {
         void overlay(std::uintptr_t addr, void *buffer, std::size_t size) const;
         void discard_unmapped();
         void write_word(std::uintptr_t addr, std::uint64_t value);
+
     private:
         void sync();
         target &m_target;

@@ -80,7 +80,8 @@ namespace {
             dbg.run_interactive();
         }
 
-        if (!dbg.finish_command_input()) ok = false;
+        if (!dbg.finish_command_input())
+            ok = false;
         return ok ? 0 : 1;
     }
 } // namespace

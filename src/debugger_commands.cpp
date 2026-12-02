@@ -213,7 +213,8 @@ namespace scdbg {
                     std::cerr << "error: invalid line number: " << arg.substr(colon + 1) << "\n";
                     return false;
                 }
-                return ctx.dbg.set_breakpoint_at_source_line(file, static_cast<unsigned>(source_line));
+                return ctx.dbg.set_breakpoint_at_source_line(file,
+                                                             static_cast<unsigned>(source_line));
             }
 
             return ctx.dbg.set_breakpoint_at_function(arg);
@@ -653,9 +654,8 @@ namespace scdbg {
 
         // Settings & session
         static bool cmd_set(const command_context &ctx) {
-            const bool is_set_option =
-                ctx.args.size() >= 2 && is_setting_keyword(ctx.args[1]) &&
-                (ctx.args.size() < 3 || ctx.args[2] != "=");
+            const bool is_set_option = ctx.args.size() >= 2 && is_setting_keyword(ctx.args[1]) &&
+                                       (ctx.args.size() < 3 || ctx.args[2] != "=");
             if (is_set_option)
                 return ctx.dbg.configure_setting(ctx.args);
             if (ctx.dbg.is_exited()) {
