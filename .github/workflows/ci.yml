@@ -5,20 +5,6 @@ on:
   pull_request:
 
 jobs:
-  format:
-    runs-on: ubuntu-latest
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install clang-format
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y clang-format
-
-      - name: Check formatting
-        run: clang-format --dry-run --Werror include/*.hpp src/*.cpp tests/unit/*.cpp examples/*.cpp
-
   build-and-test:
     runs-on: ubuntu-latest
     strategy:

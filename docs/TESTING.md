@@ -226,10 +226,16 @@ g++ -g0 -O0 examples/hello.cpp -o /tmp/hello0
 
 ## 6. CI
 
-[CI workflow](../.github/workflows/ci.yml) 包含两部分：
+[CI workflow](../.github/workflows/ci.yml) 做两件事：
 
-- `format`：`ubuntu-latest` 上安装 `clang-format`，执行 `clang-format --dry-run --Werror include/*.hpp src/*.cpp tests/unit/*.cpp examples/*.cpp`
-- `build-and-test`：安装 `libcapstone-dev` / `libdw-dev` / `libelf-dev` / `pkg-config` / `gdb`，按矩阵 `SCDBG_SANITIZE=OFF/ON` 执行 `cmake --build` 和 `ctest --output-on-failure`
+- `ubuntu-latest` 上安装 `libcapstone-dev` / `libdw-dev` / `libelf-dev` / `pkg-config` / `gdb`
+- 矩阵 `SCDBG_SANITIZE=OFF/ON`，分别 `cmake --build` 和 `ctest --output-on-failure`
+
+提交前建议在本地按 `.clang-format` 统一格式化代码：
+
+```bash
+clang-format -i include/*.hpp src/*.cpp tests/unit/*.cpp examples/*.cpp
+```
 
 CI 中 Capstone 使用系统库（4.x），本地/FetchContent 使用 5.0.x；`cs_*` API 在两者间兼容。
 
