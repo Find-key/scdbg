@@ -90,7 +90,7 @@ def main():
         print("error: scdbg not found: %s" % scdbg)
         return 1
 
-    workdir = tempfile.mkdtemp(prefix="minidbg-pty-")
+    workdir = tempfile.mkdtemp(prefix="scdbg-pty-")
     source = os.path.join(workdir, "spin.cpp")
     target = os.path.join(workdir, "spin")
     try:

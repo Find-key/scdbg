@@ -1,7 +1,7 @@
-#ifndef MINIDBG_HEAP_HPP
-#define MINIDBG_HEAP_HPP
+#ifndef SCDBG_HEAP_HPP
+#define SCDBG_HEAP_HPP
 
-namespace minidbg {
+namespace scdbg {
     class debugger;
 
     void print_heap(debugger &dbg, int max_chunks = 64);
@@ -9,6 +9,6 @@ namespace minidbg {
     void print_bins(debugger &dbg);
     void print_vis_heap_chunks(debugger &dbg, int max_chunks = 8);
     void print_errno(debugger &dbg);
-} // namespace minidbg
+} // namespace scdbg
 
 #endif

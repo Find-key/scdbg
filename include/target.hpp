@@ -1,5 +1,5 @@
-#ifndef MINIDBG_TARGET_HPP
-#define MINIDBG_TARGET_HPP
+#ifndef SCDBG_TARGET_HPP
+#define SCDBG_TARGET_HPP
 
 #include "maps.hpp"
 #include "registers.hpp"
@@ -11,7 +11,7 @@
 #include <sys/types.h>
 #include <vector>
 
-namespace minidbg {
+namespace scdbg {
     using memory_region = map_entry;
 
     enum class resume_mode { cont, step_insn };
@@ -23,10 +23,10 @@ namespace minidbg {
 
     struct stop_event {
         enum class kind {
-            trap,      // SIGTRAP: breakpoint / exec stop / int3
-            step,      // single-step completed
+            trap, // SIGTRAP: breakpoint / exec stop / int3
+            step, // single-step completed
             watchpoint,
-            signal,    // other signal
+            signal, // other signal
             exited,
             signalled,
             unknown
@@ -77,7 +77,7 @@ namespace minidbg {
     class ptrace_target : public target {
     public:
         explicit ptrace_target(pid_t pid);
-        ~ptrace_target() override = default;
+        ~ptrace_target() override;
 
         // 附加到一个已存在的进程，并消费 PTRACE_ATTACH 产生的初始 stop。
         static std::unique_ptr<ptrace_target> attach(pid_t pid, std::string &error);
@@ -108,13 +108,17 @@ namespace minidbg {
 
     private:
         explicit ptrace_target(pid_t pid, bool attached);
+        void invalidate_register_cache();
 
+        struct regs_cache;
         pid_t m_pid{-1};
         bool m_alive{true};
         bool m_attached{false};
         bool m_has_pending{false};
         stop_event m_pending;
+        std::unique_ptr<regs_cache> m_regs_cache;
+        bool m_vm_readv_disabled{false};
     };
-} // namespace minidbg
+} // namespace scdbg
 
 #endif

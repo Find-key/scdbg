@@ -1,12 +1,12 @@
-#ifndef MINIDBG_MAPS_HPP
-#define MINIDBG_MAPS_HPP
+#ifndef SCDBG_MAPS_HPP
+#define SCDBG_MAPS_HPP
 
 #include <cstdint>
 #include <string>
 #include <sys/types.h>
 #include <vector>
 
-namespace minidbg {
+namespace scdbg {
     struct map_entry {
         std::uint64_t start{0};
         std::uint64_t end{0};
@@ -24,6 +24,6 @@ namespace minidbg {
 
     // 解析 /proc/<pid>/maps。失败时返回空 vector。
     std::vector<map_entry> read_process_maps(pid_t pid);
-} // namespace minidbg
+} // namespace scdbg
 
 #endif

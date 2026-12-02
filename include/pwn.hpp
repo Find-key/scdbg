@@ -1,10 +1,10 @@
-#ifndef MINIDBG_PWN_HPP
-#define MINIDBG_PWN_HPP
+#ifndef SCDBG_PWN_HPP
+#define SCDBG_PWN_HPP
 
 #include <cstdint>
 #include <string>
 
-namespace minidbg {
+namespace scdbg {
     class debugger;
 
     // x/<count><size><format> <expr>，地址支持表达式、0x...、$reg(+offset)。
@@ -24,6 +24,6 @@ namespace minidbg {
 
     // checksec：PIE / NX / RELRO / Canary / Fortify。
     void print_checksec(debugger &dbg);
-} // namespace minidbg
+} // namespace scdbg
 
 #endif

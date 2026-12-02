@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Integration tests for minidbg.
+"""Integration tests for scdbg.
 
 The harness compiles its own fixtures into a temporary directory, so it works
 with both the CMake build and a manually built binary:
@@ -227,7 +227,7 @@ SOURCES = {
     ),
     "strings": textwrap.dedent(
         """\
-        char message[] = "hello-minidbg";
+        char message[] = "hello-scdbg";
         int main() { return message[0] == 'h' ? 0 : 1; }
         """
     ),
@@ -366,7 +366,7 @@ def main():
         print("error: scdbg binary not found: %s" % scdbg)
         return 1
 
-    workdir = tempfile.mkdtemp(prefix="minidbg-tests-")
+    workdir = tempfile.mkdtemp(prefix="scdbg-tests-")
     harness = Harness(scdbg, args.cxx, workdir, require_disasm=args.require_disasm)
 
     try:
@@ -691,7 +691,7 @@ def main():
 
         code, output = harness.run(strings_nopie, ["x/s 0x" + match.group(1)])
         require(code == 0, "x/s failed", output)
-        require('"hello-minidbg"' in output, "x/s did not print the string", output)
+        require('"hello-scdbg"' in output, "x/s did not print the string", output)
 
     def test_search_memory():
         code, output = harness.run(hello, ["break main", "c", 'search "/bin/sh"'])
@@ -816,7 +816,7 @@ def main():
             require(command in output, "missing breakpoint usage: " + command, output)
 
     def test_missing_program():
-        code, output = harness.run("/nonexistent-minidbg-target", ["c"])
+        code, output = harness.run("/nonexistent-scdbg-target", ["c"])
         require(code == 1, "expected exit code 1", output)
         require(
             "cannot open" in output or "cannot execute" in output,
@@ -1146,8 +1146,18 @@ def main():
 
     def test_cfi_cache_register_write():
         program, _ = cfi_programs[3]
-        code, output = harness.run(program, ["break cfi_leaf", "c", "bt", "register write rsp 0",
-                                            "register read rsp", "bt"])
+        code, output = harness.run(
+            program,
+            [
+                "break cfi_leaf",
+                "c",
+                "bt",
+                "register write rsp 0",
+                "register write rbp 0",
+                "register read rsp",
+                "bt",
+            ],
+        )
         require(code == 0 and "0x0\n" in output, "register write failed", output)
         after = output.split("0x0\n", 1)[1]
         require("cfi_level1" not in after, "register write reused stale frame cache", output)

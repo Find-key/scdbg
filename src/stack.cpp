@@ -6,7 +6,6 @@
 #include "theme.hpp"
 #include "variables.hpp"
 
-
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -18,7 +17,7 @@
 #include <string>
 #include <vector>
 
-namespace minidbg {
+namespace scdbg {
     namespace {
         constexpr int kDefaultCount = 16;
         constexpr int kMaxTelescopeDepth = 4;
@@ -85,18 +84,24 @@ namespace minidbg {
             // frames is a detailed view: load this frame's DWARF before naming
             // it so separate-debug shared libraries get the same names as locals.
             const bool have_debug = dbg.dwarf_ok_at(f.lookup_pc);
-            auto inlines = have_debug ? dbg.inline_frames_at(f.lookup_pc)
-                                      : std::vector<inline_function>{};
+            auto inlines =
+                have_debug ? dbg.inline_frames_at(f.lookup_pc) : std::vector<inline_function>{};
             auto name = dbg.symbolize(f.lookup_pc);
-            if (name.empty()) name = "<unknown>";
+            if (name.empty())
+                name = "<symbol unavailable>";
             std::cout << "frame " << std::dec << i << ": " << name << "  pc=0x" << std::hex << f.pc;
-            if (f.known[6]) std::cout << "  rbp=0x" << f.rbp;
-            else std::cout << "  rbp=<unavailable>";
-            if (f.cfa_known) std::cout << "  cfa=0x" << f.cfa;
-            else std::cout << "  cfa=<unavailable>";
+            if (f.known[6])
+                std::cout << "  rbp=0x" << f.rbp;
+            else
+                std::cout << "  rbp=<unavailable>";
+            if (f.cfa_known)
+                std::cout << "  cfa=0x" << f.cfa;
+            else
+                std::cout << "  cfa=<unavailable>";
             if (f.cfa_known && f.known[7] && f.cfa >= f.sp)
                 std::cout << "  size=0x" << (f.cfa - f.sp);
-            if (f.fallback) std::cout << "  [frame-pointer fallback]";
+            if (f.fallback)
+                std::cout << "  [frame-pointer fallback]";
             std::cout << std::dec << "\n";
             std::cout << "         ret=0x" << std::hex << f.return_address << std::dec;
             if (i + 1 == snapshot.frames.size() && snapshot.error.empty())
@@ -110,8 +115,8 @@ namespace minidbg {
                     if (!vars.empty()) {
                         std::cout << "         locals:";
                         for (const auto &v : vars)
-                            std::cout << " " << v.name << " @ 0x" << std::hex << v.address << std::dec
-                                      << offset_suffix(v.cfa_offset);
+                            std::cout << " " << v.name << " @ 0x" << std::hex << v.address
+                                      << std::dec << offset_suffix(v.cfa_offset);
                         std::cout << "\n";
                     }
                 } catch (const std::exception &error) {
@@ -119,7 +124,9 @@ namespace minidbg {
                 }
             }
         }
-        if (!snapshot.error.empty()) std::cout << "  (unwind stopped: " << snapshot.error << ")\n";
-        if (snapshot.truncated) std::cout << "  (frames truncated)\n";
+        if (!snapshot.error.empty())
+            std::cout << "  (unwind stopped: " << snapshot.error << ")\n";
+        if (snapshot.truncated)
+            std::cout << "  (frames truncated)\n";
     }
-} // namespace minidbg
+} // namespace scdbg

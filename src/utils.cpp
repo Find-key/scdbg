@@ -6,7 +6,7 @@
 #include <cstdlib>
 #include <sstream>
 
-namespace minidbg {
+namespace scdbg {
     std::vector<std::string> split(const std::string &s, char delimiter) {
         std::vector<std::string> out{};
         std::stringstream ss{s};
@@ -95,4 +95,4 @@ namespace minidbg {
         out = static_cast<int>(value);
         return true;
     }
-} // namespace minidbg
+} // namespace scdbg

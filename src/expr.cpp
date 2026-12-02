@@ -13,7 +13,7 @@
 #include <sstream>
 #include <vector>
 
-namespace minidbg {
+namespace scdbg {
     namespace {
         using type_ptr = std::shared_ptr<type_info>;
 
@@ -36,8 +36,7 @@ namespace minidbg {
             auto base = underlying(type);
             if (!base)
                 return true;
-            return base->type == type_info::kind::base ||
-                   base->type == type_info::kind::pointer ||
+            return base->type == type_info::kind::base || base->type == type_info::kind::pointer ||
                    base->type == type_info::kind::enum_type;
         }
 
@@ -76,8 +75,7 @@ namespace minidbg {
             return value;
         }
 
-        bool read_scalar(debugger &dbg, std::uint64_t address, type_ptr type,
-                         std::uint64_t &out) {
+        bool read_scalar(debugger &dbg, std::uint64_t address, type_ptr type, std::uint64_t &out) {
             const auto size = type_size(type);
             if (size == 0 || size > sizeof(out))
                 return false;
@@ -164,10 +162,14 @@ namespace minidbg {
                     break;
                 if (c == 0)
                     return out;
-                if (c == '\n') out += "\\n";
-                else if (c == '\t') out += "\\t";
-                else if (c == '"') out += "\\\"";
-                else if (c >= 32 && c < 127) out += static_cast<char>(c);
+                if (c == '\n')
+                    out += "\\n";
+                else if (c == '\t')
+                    out += "\\t";
+                else if (c == '"')
+                    out += "\\\"";
+                else if (c >= 32 && c < 127)
+                    out += static_cast<char>(c);
                 else {
                     std::ostringstream os;
                     os << "\\x" << std::hex << std::setw(2) << std::setfill('0')
@@ -255,10 +257,10 @@ namespace minidbg {
             }
 
             static bool is_type_word(const std::string &word) {
-                static const char *words[] = {
-                    "struct", "union", "enum", "const", "volatile", "unsigned",
-                    "signed", "short", "long", "int", "char", "void", "float",
-                    "double", "bool", "_Bool", "size_t"};
+                static const char *words[] = {"struct",   "union",  "enum",  "const",  "volatile",
+                                              "unsigned", "signed", "short", "long",   "int",
+                                              "char",     "void",   "float", "double", "bool",
+                                              "_Bool",    "size_t"};
                 for (const auto *candidate : words)
                     if (word == candidate)
                         return true;
@@ -310,8 +312,7 @@ namespace minidbg {
                                (std::isalnum(static_cast<unsigned char>(m_text[i])) ||
                                 m_text[i] == '_' || m_text[i] == ':'))
                             ++i;
-                        m_tokens.push_back(
-                            {token_kind::ident, m_text.substr(start, i - start), 0});
+                        m_tokens.push_back({token_kind::ident, m_text.substr(start, i - start), 0});
                         continue;
                     }
                     if (c == '-' && i + 1 < m_text.size() && m_text[i + 1] == '>') {
@@ -359,8 +360,8 @@ namespace minidbg {
                 if (!m_frame)
                     return;
                 try {
-                    m_vars = m_dbg.variables_at(
-                        m_frame->lookup_pc, m_frame->cfa_known ? m_frame->cfa : 0);
+                    m_vars = m_dbg.variables_at(m_frame->lookup_pc,
+                                                m_frame->cfa_known ? m_frame->cfa : 0);
                 } catch (const std::exception &) {
                 }
             }
@@ -389,7 +390,8 @@ namespace minidbg {
                     out.address = var.address;
                     out.lvalue = true;
                     out.available = true;
-                    if (is_scalar(out.type) && !read_scalar(m_dbg, out.address, out.type, out.scalar))
+                    if (is_scalar(out.type) &&
+                        !read_scalar(m_dbg, out.address, out.type, out.scalar))
                         out.available = false;
                     break;
                 case debug_variable::location::reg:
@@ -435,9 +437,10 @@ namespace minidbg {
                     out.type = std::make_shared<type_info>();
                     out.type->type = type_info::kind::base;
                     out.type->name = "unsigned long";
-                    out.type->size = symbol.size == 1 || symbol.size == 2 ||
-                                             symbol.size == 4 || symbol.size == 8
-                                         ? symbol.size : 8;
+                    out.type->size =
+                        symbol.size == 1 || symbol.size == 2 || symbol.size == 4 || symbol.size == 8
+                            ? symbol.size
+                            : 8;
                     out.address = symbol.addr;
                     out.lvalue = true;
                     out.available = read_scalar(m_dbg, out.address, out.type, out.scalar);
@@ -484,8 +487,8 @@ namespace minidbg {
                         left.scalar += offset;
                         left.lvalue = false;
                     } else {
-                        left.scalar = minus ? left.scalar - right.scalar
-                                            : left.scalar + right.scalar;
+                        left.scalar =
+                            minus ? left.scalar - right.scalar : left.scalar + right.scalar;
                         left.lvalue = false;
                     }
                     left.address = 0;
@@ -509,12 +512,18 @@ namespace minidbg {
                         continue;
                     }
                     bool result = false;
-                    if (op == "==") result = left.scalar == right.scalar;
-                    else if (op == "!=") result = left.scalar != right.scalar;
-                    else if (op == "<") result = left.scalar < right.scalar;
-                    else if (op == "<=") result = left.scalar <= right.scalar;
-                    else if (op == ">") result = left.scalar > right.scalar;
-                    else result = left.scalar >= right.scalar;
+                    if (op == "==")
+                        result = left.scalar == right.scalar;
+                    else if (op == "!=")
+                        result = left.scalar != right.scalar;
+                    else if (op == "<")
+                        result = left.scalar < right.scalar;
+                    else if (op == "<=")
+                        result = left.scalar <= right.scalar;
+                    else if (op == ">")
+                        result = left.scalar > right.scalar;
+                    else
+                        result = left.scalar >= right.scalar;
                     left = scalar_value(result ? 1 : 0, m_dbg.lookup_type("int"));
                 }
                 return left;
@@ -524,9 +533,11 @@ namespace minidbg {
                 auto left = parse_comparison();
                 while (accept("&&")) {
                     auto right = parse_comparison();
-                    left = scalar_value((left.available && right.available &&
-                                         left.scalar != 0 && right.scalar != 0) ? 1 : 0,
-                                        m_dbg.lookup_type("int"));
+                    left = scalar_value(
+                        (left.available && right.available && left.scalar != 0 && right.scalar != 0)
+                            ? 1
+                            : 0,
+                        m_dbg.lookup_type("int"));
                 }
                 return left;
             }
@@ -536,7 +547,9 @@ namespace minidbg {
                 while (accept("||")) {
                     auto right = parse_and();
                     left = scalar_value((left.available && right.available &&
-                                         (left.scalar != 0 || right.scalar != 0)) ? 1 : 0,
+                                         (left.scalar != 0 || right.scalar != 0))
+                                            ? 1
+                                            : 0,
                                         m_dbg.lookup_type("int"));
                 }
                 return left;
@@ -693,8 +706,8 @@ namespace minidbg {
                 if (!m_error.empty())
                     return false;
                 out.type = type;
-                out.scalar = operand.lvalue && is_aggregate(operand.type)
-                                 ? operand.address : operand.scalar;
+                out.scalar =
+                    operand.lvalue && is_aggregate(operand.type) ? operand.address : operand.scalar;
                 out.available = operand.available;
                 return true;
             }
@@ -915,7 +928,7 @@ namespace minidbg {
                 format = 'x';
             auto type = underlying(value.type);
             if (!type) {
-                std::cout << "<unknown>";
+                std::cout << "<type unavailable>";
                 return;
             }
             if (type->type == type_info::kind::pointer) {
@@ -966,8 +979,8 @@ namespace minidbg {
                     continue;
                 }
                 std::cout << std::string(static_cast<std::size_t>(indent), ' ')
-                          << (member.type ? member.type->name : std::string("?")) << " "
-                          << member.name;
+                          << (member.type ? member.type->name : std::string("<type unavailable>"))
+                          << " " << member.name;
                 if (member.bit_size > 0)
                     std::cout << " : " << member.bit_size;
                 std::cout << ";\n";
@@ -1028,8 +1041,7 @@ namespace minidbg {
                 error = "assignment to aggregate or oversized value is not supported";
                 return false;
             }
-            if (!lhs.address || !dbg.get_target().write_memory(
-                                    lhs.address, &rhs.scalar, size)) {
+            if (!lhs.address || !dbg.get_target().write_memory(lhs.address, &rhs.scalar, size)) {
                 error = "cannot write target memory";
                 return false;
             }
@@ -1073,9 +1085,9 @@ namespace minidbg {
     }
     bool variable_is_aggregate(const debug_variable &variable) {
         auto type = underlying(variable.type);
-        return type && (type->type == type_info::kind::struct_type ||
-                        type->type == type_info::kind::union_type ||
-                        type->type == type_info::kind::array);
+        return type &&
+               (type->type == type_info::kind::struct_type ||
+                type->type == type_info::kind::union_type || type->type == type_info::kind::array);
     }
 
     void print_debug_variable_value(debugger &dbg, const debug_variable &variable) {
@@ -1120,4 +1132,4 @@ namespace minidbg {
         print_value(dbg, value, 0, 0);
     }
 
-} // namespace minidbg
+} // namespace scdbg

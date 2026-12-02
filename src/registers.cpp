@@ -5,7 +5,7 @@
 #include <algorithm>
 #include <stdexcept>
 
-namespace minidbg {
+namespace scdbg {
     const std::array<reg_descriptor, n_registers> g_register_descriptors{{
         {reg::r15, 15, "r15"},
         {reg::r14, 14, "r14"},
@@ -64,7 +64,7 @@ namespace minidbg {
         auto it = std::find_if(begin(g_register_descriptors), end(g_register_descriptors),
                                [r](auto &&rd) { return rd.r == r; });
         if (it == end(g_register_descriptors)) {
-            return "?";
+            return "<register unavailable>";
         }
         return it->name;
     }
@@ -78,4 +78,4 @@ namespace minidbg {
         out = it->r;
         return true;
     }
-} // namespace minidbg
+} // namespace scdbg

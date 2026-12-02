@@ -8,7 +8,7 @@
 #include <iostream>
 #include <string>
 
-namespace minidbg {
+namespace scdbg {
     void print_vmmap(pid_t pid, uint64_t pc, bool color) {
         const auto entries = read_process_maps(pid);
         if (entries.empty()) {
@@ -18,8 +18,7 @@ namespace minidbg {
 
         std::cout << std::left << std::setw(3) << "" << std::setw(34) << "address-range"
                   << std::setw(6) << "perms" << std::setw(10) << "offset" << std::setw(8) << "dev"
-                  << std::setw(8) << "inode"
-                  << "object" << std::endl;
+                  << std::setw(8) << "inode" << "object" << std::endl;
         std::cout << std::string(72, '-') << std::endl;
 
         for (const auto &entry : entries) {
@@ -46,4 +45,4 @@ namespace minidbg {
         }
     }
 
-} // namespace minidbg
+} // namespace scdbg

@@ -4,7 +4,7 @@
 #include <fstream>
 #include <sstream>
 
-namespace minidbg {
+namespace scdbg {
     std::vector<map_entry> read_process_maps(pid_t pid) {
         std::vector<map_entry> entries;
         std::ifstream maps("/proc/" + std::to_string(pid) + "/maps");
@@ -42,8 +42,8 @@ namespace minidbg {
 
             const std::string deleted = " (deleted)";
             if (entry.path.size() > deleted.size() &&
-                entry.path.compare(entry.path.size() - deleted.size(), deleted.size(),
-                                   deleted) == 0) {
+                entry.path.compare(entry.path.size() - deleted.size(), deleted.size(), deleted) ==
+                    0) {
                 entry.path.resize(entry.path.size() - deleted.size());
             }
 
@@ -52,4 +52,4 @@ namespace minidbg {
 
         return entries;
     }
-} // namespace minidbg
+} // namespace scdbg

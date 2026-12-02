@@ -14,7 +14,7 @@
 #include <unordered_map>
 #include <utility>
 
-namespace minidbg {
+namespace scdbg {
     namespace {
         std::string attribute_string(Dwarf_Die &die, unsigned code) {
             Dwarf_Attribute attr;
@@ -89,9 +89,8 @@ namespace minidbg {
 
         // This deliberately evaluates only expressions that need no inferior
         // register/memory reads. Unsupported or composite expressions stay unavailable.
-        void decode_location(debug_variable &out, Dwarf_Attribute &attr,
-                             Dwarf_Op *ops, std::size_t count, uint64_t frame_base,
-                             bool frame_base_is_cfa) {
+        void decode_location(debug_variable &out, Dwarf_Attribute &attr, Dwarf_Op *ops,
+                             std::size_t count, uint64_t frame_base, bool frame_base_is_cfa) {
             if (!ops || !count)
                 return;
             using location = debug_variable::location;
@@ -141,11 +140,11 @@ namespace minidbg {
                 if (atom >= DW_OP_lit0 && atom <= DW_OP_lit31) {
                     out.value = atom - DW_OP_lit0;
                     out.kind = location::immediate;
-                } else if (atom == DW_OP_constu || atom == DW_OP_consts ||
-                           atom == DW_OP_const1u || atom == DW_OP_const1s ||
-                           atom == DW_OP_const2u || atom == DW_OP_const2s ||
-                           atom == DW_OP_const4u || atom == DW_OP_const4s ||
-                           atom == DW_OP_const8u || atom == DW_OP_const8s) {
+                } else if (atom == DW_OP_constu || atom == DW_OP_consts || atom == DW_OP_const1u ||
+                           atom == DW_OP_const1s || atom == DW_OP_const2u ||
+                           atom == DW_OP_const2s || atom == DW_OP_const4u ||
+                           atom == DW_OP_const4s || atom == DW_OP_const8u ||
+                           atom == DW_OP_const8s) {
                     out.value = ops[0].number;
                     out.kind = location::immediate;
                 } else if (atom >= DW_OP_breg0 && atom <= DW_OP_breg31) {
@@ -259,17 +258,19 @@ namespace minidbg {
                     break;
                 unit = next;
                 if (dwarf_tag(&cu) != DW_TAG_compile_unit &&
-                    dwarf_tag(&cu) != DW_TAG_partial_unit &&
-                    dwarf_tag(&cu) != DW_TAG_skeleton_unit)
+                    dwarf_tag(&cu) != DW_TAG_partial_unit && dwarf_tag(&cu) != DW_TAG_skeleton_unit)
                     continue;
                 ready = true;
                 load_lines(cu);
                 walk_functions(cu, cu, 0, budget);
             }
-            std::stable_sort(all_lines.begin(), all_lines.end(),
+            std::stable_sort(
+                all_lines.begin(), all_lines.end(),
                 [](const source_line &a, const source_line &b) { return a.address < b.address; });
             std::stable_sort(spans.begin(), spans.end(),
-                [](const line_span &a, const line_span &b) { return a.line.address < b.line.address; });
+                             [](const line_span &a, const line_span &b) {
+                                 return a.line.address < b.line.address;
+                             });
 
             // Prefix maximum lets find_line() skip spans that cannot contain
             // the query address even when line ranges from CUs overlap.
@@ -368,7 +369,7 @@ namespace minidbg {
             switch (tag) {
             case DW_TAG_base_type: {
                 info->type = type_info::kind::base;
-                info->name = name.empty() ? "?" : name;
+                info->name = name.empty() ? "<type unavailable>" : name;
                 Dwarf_Attribute attr;
                 Dwarf_Word encoding = 0;
                 auto *enc = dwarf_attr_integrate(&die, DW_AT_encoding, &attr);
@@ -389,9 +390,9 @@ namespace minidbg {
                     info->target->type = type_info::kind::base;
                     info->target->name = "void";
                 }
-                info->name = info->target->name +
-                             (tag == DW_TAG_pointer_type ? " *" :
-                              tag == DW_TAG_reference_type ? " &" : " &&");
+                info->name = info->target->name + (tag == DW_TAG_pointer_type     ? " *"
+                                                   : tag == DW_TAG_reference_type ? " &"
+                                                                                  : " &&");
                 break;
             }
             case DW_TAG_array_type: {
@@ -408,8 +409,7 @@ namespace minidbg {
                             std::uint64_t dim = 0;
                             Dwarf_Attribute attr;
                             Dwarf_Word value = 0;
-                            auto *count_attr =
-                                dwarf_attr_integrate(&child, DW_AT_count, &attr);
+                            auto *count_attr = dwarf_attr_integrate(&child, DW_AT_count, &attr);
                             if (count_attr && dwarf_formudata(count_attr, &value) == 0) {
                                 dim = value;
                             } else {
@@ -429,8 +429,7 @@ namespace minidbg {
                             dims.push_back(dim);
                         }
                         Dwarf_Die sibling;
-                        if (dwarf_siblingof(&child, &sibling) != 0 ||
-                            sibling.addr == child.addr)
+                        if (dwarf_siblingof(&child, &sibling) != 0 || sibling.addr == child.addr)
                             break;
                         child = sibling;
                     } while (true);
@@ -444,7 +443,7 @@ namespace minidbg {
                            info->size >= elem->size) {
                     dims[0] = info->size / elem->size;
                 }
-                const std::string base_name = elem ? elem->name : std::string("?");
+                const std::string base_name = elem ? elem->name : std::string("<type unavailable>");
                 auto build_array_name = [&](std::size_t from) {
                     std::string out = base_name + " ";
                     for (std::size_t i = from; i < dims.size(); ++i)
@@ -473,8 +472,7 @@ namespace minidbg {
             case DW_TAG_class_type:
             case DW_TAG_union_type: {
                 const bool is_union = tag == DW_TAG_union_type;
-                info->type = is_union ? type_info::kind::union_type
-                                      : type_info::kind::struct_type;
+                info->type = is_union ? type_info::kind::union_type : type_info::kind::struct_type;
                 info->name = (is_union ? "union " : "struct ") +
                              (name.empty() ? std::string("<anonymous>") : name);
                 Dwarf_Die child;
@@ -520,7 +518,8 @@ namespace minidbg {
                         Dwarf_Attribute bit_off_attr;
                         auto *bit_off_found =
                             dwarf_attr_integrate(&child, DW_AT_bit_offset, &bit_off_attr);
-                        if (valid_member && (bit_size_found || data_bit_off_found || bit_off_found)) {
+                        if (valid_member &&
+                            (bit_size_found || data_bit_off_found || bit_off_found)) {
                             Dwarf_Word bsize = 0;
                             if (!bit_size_found || dwarf_formudata(bit_size_found, &bsize) != 0 ||
                                 bsize == 0 || bsize > 64) {
@@ -569,8 +568,7 @@ namespace minidbg {
                                 info->members.push_back(std::move(member));
                         }
                         Dwarf_Die sibling;
-                        if (dwarf_siblingof(&child, &sibling) != 0 ||
-                            sibling.addr == child.addr)
+                        if (dwarf_siblingof(&child, &sibling) != 0 || sibling.addr == child.addr)
                             break;
                         child = sibling;
                     } while (true);
@@ -579,7 +577,7 @@ namespace minidbg {
             }
             case DW_TAG_typedef: {
                 info->type = type_info::kind::alias;
-                info->name = name.empty() ? "?" : name;
+                info->name = name.empty() ? "<type unavailable>" : name;
                 Dwarf_Die target;
                 if (referenced_type(target))
                     info->target = resolve_type(target, depth + 1);
@@ -595,11 +593,13 @@ namespace minidbg {
                 Dwarf_Die target;
                 if (referenced_type(target))
                     info->target = resolve_type(target, depth + 1);
-                const char *prefix = tag == DW_TAG_const_type ? "const " :
-                                     tag == DW_TAG_volatile_type ? "volatile " :
-                                     tag == DW_TAG_restrict_type ? "restrict " : "atomic ";
-                info->name = std::string(prefix) +
-                             (info->target ? info->target->name : std::string("?"));
+                const char *prefix = tag == DW_TAG_const_type      ? "const "
+                                     : tag == DW_TAG_volatile_type ? "volatile "
+                                     : tag == DW_TAG_restrict_type ? "restrict "
+                                                                   : "atomic ";
+                info->name =
+                    std::string(prefix) +
+                    (info->target ? info->target->name : std::string("<type unavailable>"));
                 if (info->target && info->size == 0)
                     info->size = info->target->size;
                 break;
@@ -617,7 +617,7 @@ namespace minidbg {
             }
             default:
                 info->type = type_info::kind::unknown;
-                info->name = name.empty() ? "?" : name;
+                info->name = name.empty() ? "<type unavailable>" : name;
                 break;
             }
             return info;
@@ -688,8 +688,8 @@ namespace minidbg {
         }
 
         void scope_variables(Dwarf_Die scope, uint64_t pc, uint64_t frame_base,
-                             frame_base_info::kind frame_base_kind,
-                             std::set<std::string> &names, std::vector<debug_variable> &out) {
+                             frame_base_info::kind frame_base_kind, std::set<std::string> &names,
+                             std::vector<debug_variable> &out) {
             Dwarf_Die child;
             if (dwarf_child(&scope, &child) != 0)
                 return;
@@ -730,7 +730,9 @@ namespace minidbg {
         return m_impl->ready;
     }
 
-    bool debug_info::loaded() const { return m_impl && m_impl->is_loaded; }
+    bool debug_info::loaded() const {
+        return m_impl && m_impl->is_loaded;
+    }
 
     const std::vector<source_line> &debug_info::lines() const {
         m_impl->ensure_loaded();
@@ -740,8 +742,9 @@ namespace minidbg {
     source_line debug_info::find_line(uint64_t link_pc) const {
         m_impl->ensure_loaded();
         const auto &spans = m_impl->spans;
-        auto it = std::upper_bound(spans.begin(), spans.end(), link_pc,
-            [](uint64_t pc, const auto &span) { return pc < span.line.address; });
+        auto it =
+            std::upper_bound(spans.begin(), spans.end(), link_pc,
+                             [](uint64_t pc, const auto &span) { return pc < span.line.address; });
         std::size_t index = static_cast<std::size_t>(it - spans.begin());
         while (index > 0) {
             --index;
@@ -774,11 +777,13 @@ namespace minidbg {
         return result;
     }
 
-    std::vector<uint64_t> debug_info::source_addresses(const std::string &file, unsigned line) const {
+    std::vector<uint64_t> debug_info::source_addresses(const std::string &file,
+                                                       unsigned line) const {
         m_impl->ensure_loaded();
         std::vector<uint64_t> result;
         for (const auto &row : m_impl->all_lines) {
-            if (row.line == line && row.is_stmt && !row.end_sequence && file_matches(row.file, file))
+            if (row.line == line && row.is_stmt && !row.end_sequence &&
+                file_matches(row.file, file))
                 result.push_back(row.address);
         }
         std::sort(result.begin(), result.end());
@@ -812,8 +817,7 @@ namespace minidbg {
         const auto compilation_dir = attribute_string(cu, DW_AT_comp_dir);
         for (int i = 0; i < chain_count; ++i) {
             auto &die = chain[i];
-            if (dwarf_tag(&die) != DW_TAG_inlined_subroutine ||
-                dwarf_haspc(&die, link_pc) != 1)
+            if (dwarf_tag(&die) != DW_TAG_inlined_subroutine || dwarf_haspc(&die, link_pc) != 1)
                 continue;
             inline_function frame;
             frame.name = attribute_string(die, DW_AT_linkage_name);
@@ -833,8 +837,8 @@ namespace minidbg {
                 index < file_count) {
                 // libdw preserves the producer's file indices, including the
                 // DWARF4 reserved slot zero and DWARF5's valid zero index.
-                const char *file = dwarf_filesrc(files, static_cast<std::size_t>(index),
-                                               nullptr, nullptr);
+                const char *file =
+                    dwarf_filesrc(files, static_cast<std::size_t>(index), nullptr, nullptr);
                 if (file) {
                     frame.call_file = file;
                     if (!frame.call_file.empty() && frame.call_file.front() != '/' &&
@@ -875,8 +879,8 @@ namespace minidbg {
         auto *location = dwarf_attr_integrate(&die, DW_AT_frame_base, &attr);
         Dwarf_Op *ops = nullptr;
         std::size_t count = 0;
-        if (!location || dwarf_getlocation_addr(location, link_pc, &ops, &count, 1) != 1 ||
-            !ops || count != 1)
+        if (!location || dwarf_getlocation_addr(location, link_pc, &ops, &count, 1) != 1 || !ops ||
+            count != 1)
             return result;
         const auto atom = ops[0].atom;
         if (atom == DW_OP_call_frame_cfa) {
@@ -934,4 +938,4 @@ namespace minidbg {
         m_impl->scope_variables(cu, link_pc, frame_base, frame_base_kind, names, result);
         return result;
     }
-} // namespace minidbg
+} // namespace scdbg

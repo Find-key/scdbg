@@ -11,7 +11,7 @@
 #include <sstream>
 #include <stdexcept>
 
-namespace minidbg {
+namespace scdbg {
 
     namespace {
         std::string addr_string(std::uintptr_t addr) {
@@ -64,8 +64,8 @@ namespace minidbg {
         m_enabled = false;
     }
 
-    int breakpoint_manager::create(std::vector<std::uintptr_t> addresses,
-                                   const std::string &name, bool internal) {
+    int breakpoint_manager::create(std::vector<std::uintptr_t> addresses, const std::string &name,
+                                   bool internal) {
         std::sort(addresses.begin(), addresses.end());
         addresses.erase(std::unique(addresses.begin(), addresses.end()), addresses.end());
         if (!internal) {
@@ -84,8 +84,13 @@ namespace minidbg {
         bp.name = name;
         bp.locations = std::move(addresses);
         m_breakpoints.emplace(bp.id, bp);
-        try { sync(); }
-        catch (...) { m_breakpoints.erase(bp.id); sync(); throw; }
+        try {
+            sync();
+        } catch (...) {
+            m_breakpoints.erase(bp.id);
+            sync();
+            throw;
+        }
         return bp.id;
     }
 
@@ -105,9 +110,11 @@ namespace minidbg {
         }
         for (auto it = m_sites.begin(); it != m_sites.end();) {
             if (!wanted.count(it->first)) {
-                if (m_target.alive()) it->second.disable();
+                if (m_target.alive())
+                    it->second.disable();
                 it = m_sites.erase(it);
-            } else ++it;
+            } else
+                ++it;
         }
         for (auto addr : wanted) {
             auto result = m_sites.emplace(addr, bp_location{m_target, addr});
@@ -118,8 +125,13 @@ namespace minidbg {
     void breakpoint_manager::bind(int id, std::vector<std::uintptr_t> addresses) {
         auto previous = get(id).locations;
         get(id).locations = std::move(addresses);
-        try { sync(); }
-        catch (...) { get(id).locations = std::move(previous); sync(); throw; }
+        try {
+            sync();
+        } catch (...) {
+            get(id).locations = std::move(previous);
+            sync();
+            throw;
+        }
     }
 
     void breakpoint_manager::erase(int id) {
@@ -128,27 +140,40 @@ namespace minidbg {
             !m_target.clear_watchpoint(bp.watch_slot))
             throw std::runtime_error("failed to clear hardware watchpoint");
         get(id).enabled = false;
-        try { sync(); }
-        catch (...) { get(id).enabled = bp.enabled; throw; }
+        try {
+            sync();
+        } catch (...) {
+            get(id).enabled = bp.enabled;
+            throw;
+        }
         m_breakpoints.erase(id);
     }
 
     void breakpoint_manager::set_enabled(int id, bool enabled) {
         auto &bp = get(id);
-        if (bp.enabled == enabled) return;
+        if (bp.enabled == enabled)
+            return;
         if (bp.watch_slot >= 0) {
-            const bool ok = enabled ? m_target.set_watchpoint(bp.watch_slot, bp.locations[0],
-                                  bp.watch_size, bp.type == breakpoint::kind::watch_access)
-                                    : m_target.clear_watchpoint(bp.watch_slot);
-            if (!ok) throw std::runtime_error("failed to update hardware watchpoint");
+            const bool ok =
+                enabled ? m_target.set_watchpoint(bp.watch_slot, bp.locations[0], bp.watch_size,
+                                                  bp.type == breakpoint::kind::watch_access)
+                        : m_target.clear_watchpoint(bp.watch_slot);
+            if (!ok)
+                throw std::runtime_error("failed to update hardware watchpoint");
         }
         bp.enabled = enabled;
-        try { sync(); }
-        catch (...) { bp.enabled = !enabled; sync(); throw; }
+        try {
+            sync();
+        } catch (...) {
+            bp.enabled = !enabled;
+            sync();
+            throw;
+        }
     }
 
     void breakpoint_manager::clear() {
-        while (!m_breakpoints.empty()) erase(m_breakpoints.begin()->first);
+        while (!m_breakpoints.empty())
+            erase(m_breakpoints.begin()->first);
     }
 
     bool breakpoint_manager::inserted(std::uintptr_t addr) const {
@@ -158,30 +183,41 @@ namespace minidbg {
 
     void breakpoint_manager::suspend(std::uintptr_t addr) {
         auto it = m_sites.find(addr);
-        if (it != m_sites.end()) it->second.disable();
+        if (it != m_sites.end())
+            it->second.disable();
     }
 
     void breakpoint_manager::restore(std::uintptr_t addr) {
         auto it = m_sites.find(addr);
-        if (it != m_sites.end()) it->second.enable();
+        if (it != m_sites.end())
+            it->second.enable();
     }
 
     std::vector<int> breakpoint_manager::hits(std::uintptr_t addr, unsigned watch_mask) {
         std::vector<int> result;
         for (auto &entry : m_breakpoints) {
             auto &bp = entry.second;
-            if (!bp.enabled) continue;
+            if (!bp.enabled)
+                continue;
             const bool hit = bp.type == breakpoint::kind::software
-                ? watch_mask == 0 && std::find(bp.locations.begin(), bp.locations.end(), addr) != bp.locations.end()
-                : (watch_mask & (1U << bp.watch_slot)) != 0;
-            if (hit) { ++bp.hit_count; result.push_back(bp.id); }
+                                 ? watch_mask == 0 &&
+                                       std::find(bp.locations.begin(), bp.locations.end(), addr) !=
+                                           bp.locations.end()
+                                 : (watch_mask & (1U << bp.watch_slot)) != 0;
+            if (hit) {
+                ++bp.hit_count;
+                result.push_back(bp.id);
+            }
         }
         return result;
     }
 
     bool breakpoint_manager::accepts(int id) {
         auto &bp = get(id);
-        if (bp.ignore_count) { --bp.ignore_count; return false; }
+        if (bp.ignore_count) {
+            --bp.ignore_count;
+            return false;
+        }
         return true;
     }
 
@@ -235,26 +271,36 @@ namespace minidbg {
         auto &bp = get(id);
         bool continued = false;
         for (const auto &line : commands) {
-            if (continued) throw std::runtime_error("continue must be the last breakpoint command");
-            if (line == "continue" || line == "c") continued = true;
-            else if (line == "silent") continue;
-            else if (line.size() >= 9 && line.compare(0, 8, "printf \"") == 0 && line.back() == '"') {
+            if (continued)
+                throw std::runtime_error("continue must be the last breakpoint command");
+            if (line == "continue" || line == "c")
+                continued = true;
+            else if (line == "silent")
+                continue;
+            else if (line.size() >= 9 && line.compare(0, 8, "printf \"") == 0 &&
+                     line.back() == '"') {
                 // Literal strings only: never pass user input to a C format string.
                 continue;
-            } else throw std::runtime_error("breakpoint commands support silent, printf \"text\", continue");
+            } else
+                throw std::runtime_error(
+                    "breakpoint commands support silent, printf \"text\", continue");
         }
         bp.commands = commands;
     }
 
     int breakpoint_manager::watch(std::uintptr_t addr, unsigned size, bool access) {
         if (!addr || (size != 1 && size != 2 && size != 4 && size != 8) || addr % size)
-            throw std::runtime_error("watch address must be nonzero and aligned; size must be 1, 2, 4 or 8");
+            throw std::runtime_error(
+                "watch address must be nonzero and aligned; size must be 1, 2, 4 or 8");
         bool occupied[4] = {};
         for (const auto &entry : m_breakpoints)
-            if (entry.second.watch_slot >= 0) occupied[entry.second.watch_slot] = true;
+            if (entry.second.watch_slot >= 0)
+                occupied[entry.second.watch_slot] = true;
         int slot = 0;
-        while (slot < 4 && occupied[slot]) ++slot;
-        if (slot == 4) throw std::runtime_error("all four hardware watchpoint slots are in use");
+        while (slot < 4 && occupied[slot])
+            ++slot;
+        if (slot == 4)
+            throw std::runtime_error("all four hardware watchpoint slots are in use");
         if (!m_target.set_watchpoint(slot, addr, size, access))
             throw std::runtime_error("failed to install hardware watchpoint");
         breakpoint bp;
@@ -271,19 +317,27 @@ namespace minidbg {
         bool any = false;
         for (const auto &entry : m_breakpoints) {
             const auto &bp = entry.second;
-            if (bp.internal) continue;
-            if (!any) out << "Num Type Enabled Address What\n";
+            if (bp.internal)
+                continue;
+            if (!any)
+                out << "Num Type Enabled Address What\n";
             any = true;
-            out << bp.id << ' ' << (bp.type == breakpoint::kind::software ? "breakpoint" : "watchpoint")
-                << ' ' << (bp.enabled ? "yes" : "no");
-            if (bp.locations.empty()) out << " <pending>";
-            for (auto addr : bp.locations) out << " 0x" << std::hex << addr << std::dec;
+            out << bp.id << ' '
+                << (bp.type == breakpoint::kind::software ? "breakpoint" : "watchpoint") << ' '
+                << (bp.enabled ? "yes" : "no");
+            if (bp.locations.empty())
+                out << " <pending>";
+            for (auto addr : bp.locations)
+                out << " 0x" << std::hex << addr << std::dec;
             out << ' ' << bp.name << " hits=" << bp.hit_count << " ignore=" << bp.ignore_count;
-            if (!bp.condition.empty()) out << " condition=" << bp.condition;
+            if (!bp.condition.empty())
+                out << " condition=" << bp.condition;
             out << '\n';
-            for (const auto &line : bp.commands) out << "    " << line << '\n';
+            for (const auto &line : bp.commands)
+                out << "    " << line << '\n';
         }
-        if (!any) out << "No breakpoints.\n";
+        if (!any)
+            out << "No breakpoints.\n";
     }
 
     void breakpoint_manager::overlay(std::uintptr_t addr, void *buffer, std::size_t size) const {
@@ -295,23 +349,30 @@ namespace minidbg {
 
     void breakpoint_manager::discard_unmapped() {
         const auto regions = m_target.regions();
-        if (regions.empty()) throw std::runtime_error("cannot read target memory mappings");
+        if (regions.empty())
+            throw std::runtime_error("cannot read target memory mappings");
         const auto mapped = [&regions](std::uintptr_t addr) {
             for (const auto &region : regions)
-                if (addr >= region.start && addr < region.end) return true;
+                if (addr >= region.start && addr < region.end)
+                    return true;
             return false;
         };
         // dlclose already removed these bytes: never restore an old instruction
         // into an unmapped address (or keep its saved byte for a future dlopen).
         for (auto it = m_sites.begin(); it != m_sites.end();)
-            if (!mapped(it->first)) it = m_sites.erase(it);
-            else ++it;
+            if (!mapped(it->first))
+                it = m_sites.erase(it);
+            else
+                ++it;
         for (auto &entry : m_breakpoints) {
             auto &bp = entry.second;
-            if (bp.type != breakpoint::kind::software) continue;
+            if (bp.type != breakpoint::kind::software)
+                continue;
             auto &locations = bp.locations;
-            locations.erase(std::remove_if(locations.begin(), locations.end(),
-                            [&mapped](std::uintptr_t addr) { return !mapped(addr); }), locations.end());
+            locations.erase(
+                std::remove_if(locations.begin(), locations.end(),
+                               [&mapped](std::uintptr_t addr) { return !mapped(addr); }),
+                locations.end());
         }
     }
 
@@ -329,4 +390,4 @@ namespace minidbg {
                 site.second.m_saved_data = original[site.first - addr];
     }
 
-} // namespace minidbg
+} // namespace scdbg

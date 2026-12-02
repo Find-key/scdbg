@@ -16,7 +16,7 @@
 #include <unordered_map>
 #include <vector>
 
-namespace minidbg {
+namespace scdbg {
     namespace {
         struct heap_region {
             std::uint64_t start{0};
@@ -65,9 +65,12 @@ namespace minidbg {
 
         std::string flags_str(std::uint64_t flags) {
             std::string s;
-            if (flags & 1ULL) s += 'P';
-            if (flags & 2ULL) s += 'M';
-            if (flags & 4ULL) s += 'A';
+            if (flags & 1ULL)
+                s += 'P';
+            if (flags & 2ULL)
+                s += 'M';
+            if (flags & 4ULL)
+                s += 'A';
             return s.empty() ? "-" : s;
         }
 
@@ -159,8 +162,7 @@ namespace minidbg {
 
         bool looks_like_tcache_chunk(debugger &dbg, const chunk_info &chunk,
                                      const heap_region &heap, std::size_t &bins_out,
-                                     std::uint64_t &entries_off_out,
-                                     bool &remaining_slots_out) {
+                                     std::uint64_t &entries_off_out, bool &remaining_slots_out) {
             if (chunk.is_top)
                 return false;
             const std::uint64_t body = chunk.addr + 0x10;
@@ -318,8 +320,8 @@ namespace minidbg {
             }
 
             std::cout << "  " << hex64(c.addr) << "  size=" << std::left << std::setw(9)
-                      << hex64(c.size) << "  flags=" << std::setw(3) << flags_str(c.flags)
-                      << "  [" << role << "]";
+                      << hex64(c.size) << "  flags=" << std::setw(3) << flags_str(c.flags) << "  ["
+                      << role << "]";
             if (role.find("Free chunk") == 0)
                 std::cout << "  fd=" << hex64(c.fd) << " bk=" << hex64(c.bk);
             std::cout << "\n";
@@ -434,8 +436,7 @@ namespace minidbg {
                     if (c.is_top) {
                         std::cout << "  <-- Top chunk (size=" << hex64(c.size) << ")";
                     } else if (tc.found && c.addr == tc.chunk_addr) {
-                        std::cout << "  <-- tcache_perthread_struct (size=" << hex64(c.size)
-                                  << ")";
+                        std::cout << "  <-- tcache_perthread_struct (size=" << hex64(c.size) << ")";
                     } else {
                         std::cout << "  <-- chunk (size=" << hex64(c.size)
                                   << ", flags=" << flags_str(c.flags) << ")";
@@ -497,4 +498,4 @@ namespace minidbg {
         std::cout << "errno = " << std::dec << err << " (" << std::strerror(err) << ") @ "
                   << hex64(errno_addr) << "\n";
     }
-} // namespace minidbg
+} // namespace scdbg

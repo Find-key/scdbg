@@ -1,6 +1,5 @@
 #include "cli.hpp"
 #include "command.hpp"
-#include "dwarf_util.hpp"
 #include "utils.hpp"
 
 #include <algorithm>
@@ -20,17 +19,17 @@ namespace {
         }
     }
 
-    minidbg::cli_options parse(std::vector<std::string> args) {
+    scdbg::cli_options parse(std::vector<std::string> args) {
         std::vector<char *> argv;
         for (auto &arg : args) {
             argv.push_back(&arg[0]);
         }
-        return minidbg::parse_cli(static_cast<int>(argv.size()), argv.data());
+        return scdbg::parse_cli(static_cast<int>(argv.size()), argv.data());
     }
 } // namespace
 
 int main() {
-    using namespace minidbg;
+    using namespace scdbg;
 
     // split / trim / parse
     {
@@ -48,7 +47,8 @@ int main() {
         std::uint64_t value = 0;
         check(parse_u64("0x10", value) && value == 16, "parse_u64 hex");
         check(parse_u64("16", value) && value == 16, "parse_u64 decimal");
-        check(parse_u64("010", value) && value == 10, "parse_u64 does not treat leading 0 as octal");
+        check(parse_u64("010", value) && value == 10,
+              "parse_u64 does not treat leading 0 as octal");
         check(parse_u64("0", value) && value == 0, "parse_u64 zero");
         check(!parse_u64("0x", value), "parse_u64 rejects bare 0x");
         check(!parse_u64("", value), "parse_u64 rejects empty");
@@ -65,28 +65,10 @@ int main() {
         check(!parse_int("99999999999999999999", value), "parse_int rejects overflow");
     }
 
-    // LEB128
-    {
-        const std::uint8_t uleb[] = {0xE5, 0x8E, 0x26};
-        unsigned value = 0;
-        check(read_uleb128(uleb, &value) == 3 && value == 624485, "ULEB128 624485");
-
-        std::int64_t svalue = 0;
-        const std::uint8_t s1[] = {0x7f};
-        check(read_sleb128(s1, &svalue) == 1 && svalue == -1, "SLEB128 -1");
-
-        const std::uint8_t s2[] = {0x40};
-        check(read_sleb128(s2, &svalue) == 1 && svalue == -64, "SLEB128 -64");
-
-        const std::uint8_t s3[] = {0xbf, 0x7f};
-        check(read_sleb128(s3, &svalue) == 2 && svalue == -65, "SLEB128 -65");
-    }
-
     // CLI
     {
         auto opts = parse({"scdbg", "prog"});
-        check(opts.ok && opts.program == "prog" && opts.program_args.empty(),
-              "cli: program only");
+        check(opts.ok && opts.program == "prog" && opts.program_args.empty(), "cli: program only");
 
         opts = parse({"scdbg", "prog", "a", "b"});
         check(opts.ok && opts.program == "prog" && opts.program_args.size() == 2 &&
@@ -108,8 +90,7 @@ int main() {
               "cli: -ex + --batch");
 
         opts = parse({"scdbg", "--command=bt", "prog"});
-        check(opts.ok && opts.commands.size() == 1 && opts.commands[0] == "bt",
-              "cli: --command=");
+        check(opts.ok && opts.commands.size() == 1 && opts.commands[0] == "bt", "cli: --command=");
 
         opts = parse({"scdbg", "prog", "-ex", "c"});
         check(opts.ok && opts.commands.empty() && opts.program_args.size() == 2 &&
@@ -189,6 +170,26 @@ int main() {
                   one_help.str().find("Usage:") != std::string::npos,
               "command: help topic details");
         check(!reg.print_help(one_help, "nonexistent_cmd"), "command: help unknown returns false");
+
+        std::string fmt;
+        const auto *x_spec = reg.resolve("x/16gx", &fmt);
+        check(x_spec && x_spec->name == "x" && fmt == "16gx", "command: resolve x/16gx");
+        const auto *p_spec = reg.resolve("p/x", &fmt);
+        check(p_spec && p_spec->name == "print" && fmt == "x", "command: resolve p/x");
+        const auto *print_spec = reg.resolve("print/d", &fmt);
+        check(print_spec && print_spec->name == "print" && fmt == "d", "command: resolve print/d");
+        const auto *brva_spec = reg.resolve("b*0x1234", &fmt);
+        check(brva_spec && brva_spec->name == "brva" && fmt.empty(), "command: resolve b*0x1234");
+        check(reg.resolve("cont", &fmt) == nullptr, "command: resolve ambiguous cont");
+
+        check(!reg.all_bound(), "command: default registry starts unbound");
+        check(!reg.bind("nonexistent_cmd", [](const command_context &) { return true; }),
+              "command: bind rejects unknown name");
+        for (const auto &spec : reg.specs()) {
+            check(reg.bind(spec.name, [](const command_context &) { return true; }),
+                  "command: bind succeeds for registered spec");
+        }
+        check(reg.all_bound(), "command: all_bound after binding all specs");
     }
 
     if (failures != 0) {

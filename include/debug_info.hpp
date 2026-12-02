@@ -1,5 +1,5 @@
-#ifndef MINIDBG_DEBUG_INFO_HPP
-#define MINIDBG_DEBUG_INFO_HPP
+#ifndef SCDBG_DEBUG_INFO_HPP
+#define SCDBG_DEBUG_INFO_HPP
 
 #include <cstddef>
 #include <cstdint>
@@ -7,7 +7,7 @@
 #include <string>
 #include <vector>
 
-namespace minidbg {
+namespace scdbg {
     struct source_line {
         uint64_t address = 0;
         unsigned line = 0;
@@ -47,7 +47,16 @@ namespace minidbg {
 
     // Purely data-facing type graph. It deliberately contains no libdw types.
     struct type_info {
-        enum class kind { base, pointer, array, struct_type, union_type, enum_type, alias, unknown };
+        enum class kind {
+            base,
+            pointer,
+            array,
+            struct_type,
+            union_type,
+            enum_type,
+            alias,
+            unknown
+        };
         kind type = kind::unknown;
         std::string name;
         std::size_t size = 0;
@@ -96,6 +105,6 @@ namespace minidbg {
         struct impl;
         std::shared_ptr<impl> m_impl;
     };
-} // namespace minidbg
+} // namespace scdbg
 
 #endif

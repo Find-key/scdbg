@@ -1,5 +1,5 @@
-#ifndef MINIDBG_THEME_HPP
-#define MINIDBG_THEME_HPP
+#ifndef SCDBG_THEME_HPP
+#define SCDBG_THEME_HPP
 
 #include "maps.hpp"
 
@@ -7,7 +7,7 @@
 #include <string>
 #include <vector>
 
-namespace minidbg {
+namespace scdbg {
     class debugger;
 
     int terminal_width();
@@ -32,6 +32,6 @@ namespace minidbg {
     std::string render_telescope_value(debugger &dbg, std::uint64_t value,
                                        const std::vector<map_entry> &maps, bool color,
                                        int max_depth = 4);
-} // namespace minidbg
+} // namespace scdbg
 
 #endif

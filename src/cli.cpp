@@ -4,7 +4,7 @@
 #include <climits>
 #include <cstdlib>
 
-namespace minidbg {
+namespace scdbg {
     namespace {
         bool parse_pid(const std::string &text, pid_t &out) {
             if (text.empty()) {
@@ -23,26 +23,25 @@ namespace minidbg {
     } // namespace
 
     std::string usage_text() {
-        return
-            "Usage: scdbg [OPTIONS] PROGRAM [ARGS...]\n"
-            "       scdbg [OPTIONS] --args PROGRAM [ARGS...]\n"
-            "       scdbg [OPTIONS] -- PROGRAM [ARGS...]\n"
-            "       scdbg [OPTIONS] --attach PID\n"
-            "\n"
-            "Options:\n"
-            "  --batch, -batch         Run non-interactively: execute -ex commands (or\n"
-            "                          read commands from stdin) and exit.\n"
-            "  -ex, --command CMD      Execute CMD after the target starts. Repeatable.\n"
-            "  -p, --attach PID        Attach to a running process instead of starting one.\n"
-            "  --args PROGRAM [ARGS]   Everything after --args is the target and its args.\n"
-            "  -h, --help              Show this help.\n"
-            "  -V, --version           Show version.\n"
-            "\n"
-            "Examples:\n"
-            "  scdbg ./build/hello\n"
-            "  scdbg --batch -ex 'break main' -ex c -ex 'bt' --args ./build/hello\n"
-            "  printf 'break main\\nc\\n' | scdbg --batch ./build/hello\n"
-            "  scdbg --batch -ex 'register read rip' -ex detach --attach 1234\n";
+        return "Usage: scdbg [OPTIONS] PROGRAM [ARGS...]\n"
+               "       scdbg [OPTIONS] --args PROGRAM [ARGS...]\n"
+               "       scdbg [OPTIONS] -- PROGRAM [ARGS...]\n"
+               "       scdbg [OPTIONS] --attach PID\n"
+               "\n"
+               "Options:\n"
+               "  --batch, -batch         Run non-interactively: execute -ex commands (or\n"
+               "                          read commands from stdin) and exit.\n"
+               "  -ex, --command CMD      Execute CMD after the target starts. Repeatable.\n"
+               "  -p, --attach PID        Attach to a running process instead of starting one.\n"
+               "  --args PROGRAM [ARGS]   Everything after --args is the target and its args.\n"
+               "  -h, --help              Show this help.\n"
+               "  -V, --version           Show version.\n"
+               "\n"
+               "Examples:\n"
+               "  scdbg ./build/hello\n"
+               "  scdbg --batch -ex 'break main' -ex c -ex 'bt' --args ./build/hello\n"
+               "  printf 'break main\\nc\\n' | scdbg --batch ./build/hello\n"
+               "  scdbg --batch -ex 'register read rip' -ex detach --attach 1234\n";
     }
 
     cli_options parse_cli(int argc, char *argv[]) {
@@ -154,4 +153,4 @@ namespace minidbg {
 
         return out;
     }
-} // namespace minidbg
+} // namespace scdbg

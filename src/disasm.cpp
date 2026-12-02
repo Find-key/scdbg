@@ -3,13 +3,13 @@
 #include <iomanip>
 #include <sstream>
 
-#ifdef MINIDBG_HAVE_CAPSTONE
+#ifdef SCDBG_HAVE_CAPSTONE
 #include <capstone/capstone.h>
 #endif
 
-namespace minidbg {
+namespace scdbg {
     namespace {
-#ifdef MINIDBG_HAVE_CAPSTONE
+#ifdef SCDBG_HAVE_CAPSTONE
         std::string format_bytes(const std::uint8_t *bytes, std::size_t size) {
             std::ostringstream os;
             for (std::size_t i = 0; i < size; ++i) {
@@ -22,28 +22,17 @@ namespace minidbg {
     } // namespace
 
     bool disassembler_available() {
-#ifdef MINIDBG_HAVE_CAPSTONE
+#ifdef SCDBG_HAVE_CAPSTONE
         return true;
 #else
         return false;
 #endif
     }
 
-    std::string disassembler_backend() {
-#ifdef MINIDBG_HAVE_CAPSTONE
-        std::ostringstream os;
-        os << "capstone " << CS_API_MAJOR << "." << CS_API_MINOR;
-        return os.str();
-#else
-        return "none";
-#endif
-    }
-
-    std::vector<disasm_instruction> disassemble(std::uint64_t address,
-                                                const std::uint8_t *code, std::size_t length,
-                                                std::size_t max_instructions) {
+    std::vector<disasm_instruction> disassemble(std::uint64_t address, const std::uint8_t *code,
+                                                std::size_t length, std::size_t max_instructions) {
         std::vector<disasm_instruction> result;
-#ifdef MINIDBG_HAVE_CAPSTONE
+#ifdef SCDBG_HAVE_CAPSTONE
         if (code == nullptr || length == 0 || max_instructions == 0) {
             return result;
         }
@@ -83,4 +72,4 @@ namespace minidbg {
 #endif
         return result;
     }
-} // namespace minidbg
+} // namespace scdbg

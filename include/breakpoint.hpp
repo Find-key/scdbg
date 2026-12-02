@@ -1,5 +1,5 @@
-#ifndef MINIDBG_BREAKPOINT_HPP
-#define MINIDBG_BREAKPOINT_HPP
+#ifndef SCDBG_BREAKPOINT_HPP
+#define SCDBG_BREAKPOINT_HPP
 
 #include "registers.hpp"
 #include <cstdint>
@@ -8,13 +8,12 @@
 #include <string>
 #include <vector>
 
-namespace minidbg {
+namespace scdbg {
     class target;
 
     class bp_location {
     public:
-        bp_location(target &t, std::uintptr_t addr)
-            : m_target{&t}, m_addr{addr} {}
+        bp_location(target &t, std::uintptr_t addr) : m_target{&t}, m_addr{addr} {}
 
         // 失败时抛 std::runtime_error（例如地址不可读 / 不可写）。
         void enable();
@@ -70,6 +69,7 @@ namespace minidbg {
         void overlay(std::uintptr_t addr, void *buffer, std::size_t size) const;
         void discard_unmapped();
         void write_word(std::uintptr_t addr, std::uint64_t value);
+
     private:
         void sync();
         target &m_target;
@@ -77,6 +77,6 @@ namespace minidbg {
         std::map<int, breakpoint> m_breakpoints;
         std::map<std::uintptr_t, bp_location> m_sites;
     };
-} // namespace minidbg
+} // namespace scdbg
 
 #endif

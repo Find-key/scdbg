@@ -21,7 +21,7 @@ jobs:
           sudo apt-get install -y libcapstone-dev libdw-dev libelf-dev pkg-config gdb
 
       - name: Configure
-        run: cmake -B build -DMINIDBG_SANITIZE=${{ matrix.sanitize }}
+        run: cmake -B build -DSCDBG_SANITIZE=${{ matrix.sanitize }}
 
       - name: Build
         run: cmake --build build -j"$(nproc)"

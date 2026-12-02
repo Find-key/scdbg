@@ -1,15 +1,14 @@
-#ifndef MINIDBG_DEBUGGER_HPP
-#define MINIDBG_DEBUGGER_HPP
+#ifndef SCDBG_DEBUGGER_HPP
+#define SCDBG_DEBUGGER_HPP
 
 #include "breakpoint.hpp"
 #include "command.hpp"
 #include "context.hpp"
+#include "elf_image.hpp"
 #include "module.hpp"
 #include "symbol.hpp"
 #include "target.hpp"
 #include "unwinder.hpp"
-
-#include <elf++.hh>
 
 #include <csignal>
 #include <cstdint>
@@ -20,7 +19,7 @@
 #include <utility>
 #include <vector>
 
-namespace minidbg {
+namespace scdbg {
     class debugger {
     public:
         debugger(std::string prog_name, std::unique_ptr<target> t, bool attached = false);
@@ -113,7 +112,7 @@ namespace minidbg {
         std::string symbolize(std::uint64_t runtime_addr);
 
         target &get_target() { return *m_target; }
-        const elf::elf &elf_image() const { return m_elf; }
+        const scdbg::elf_image &main_elf() const { return m_elf; }
         std::uint64_t load_address() const { return m_load_address; }
         std::vector<memory_region> regions() const { return m_target->regions(); }
         pid_t get_pid() const { return m_pid; }
@@ -125,6 +124,8 @@ namespace minidbg {
         bool should_quit() const { return m_quit; }
 
     private:
+        friend struct debugger_commands;
+        static std::string addr_string(std::uint64_t addr);
         void refresh_modules();
         void terminate_inferior();
         void clear_breakpoints();
@@ -155,7 +156,7 @@ namespace minidbg {
         std::vector<std::string> m_command_lines;
 
         std::shared_ptr<debug_info> m_debug;
-        elf::elf m_elf;
+        scdbg::elf_image m_elf;
         address_space m_modules;
 
         std::uint64_t m_load_address{0};
@@ -177,6 +178,8 @@ namespace minidbg {
         std::unique_ptr<log_sink> m_log_sink;
         int m_source_depth{0};
     };
-} // namespace minidbg
+
+    void register_debugger_commands(command_registry &reg);
+} // namespace scdbg
 
 #endif

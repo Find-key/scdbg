@@ -10,7 +10,7 @@
 #include <sys/ioctl.h>
 #include <unistd.h>
 
-namespace minidbg {
+namespace scdbg {
     namespace {
         std::string hex_str(std::uint64_t v) {
             std::ostringstream os;
@@ -44,8 +44,8 @@ namespace minidbg {
             std::ostringstream os;
             const std::size_t n = std::min<std::size_t>(len, 8);
             for (std::size_t i = 0; i < n; ++i)
-                os << std::hex << std::setw(2) << std::setfill('0')
-                   << static_cast<unsigned>(buf[i]) << (i + 1 < n ? " " : "");
+                os << std::hex << std::setw(2) << std::setfill('0') << static_cast<unsigned>(buf[i])
+                   << (i + 1 < n ? " " : "");
             return os.str();
         }
     } // namespace
@@ -57,7 +57,9 @@ namespace minidbg {
         return 80;
     }
 
-    const char *ansi_reset(bool color) { return color ? "\033[0m" : ""; }
+    const char *ansi_reset(bool color) {
+        return color ? "\033[0m" : "";
+    }
 
     const char *ansi_color_for_entry(const map_entry &entry, bool color) {
         if (!color)
@@ -90,7 +92,7 @@ namespace minidbg {
             const char *name;
             unsigned bit;
         } flags[] = {
-            {"cf", 0}, {"pf", 2}, {"af", 4}, {"zf", 6},
+            {"cf", 0}, {"pf", 2}, {"af", 4},  {"zf", 6},
             {"sf", 7}, {"if", 9}, {"df", 10}, {"of", 11},
         };
         std::string out = "[ ";
@@ -122,22 +124,38 @@ namespace minidbg {
         const bool sf = (rflags & (1ULL << 7)) != 0;
         const bool of = (rflags & (1ULL << 11)) != 0;
 
-        if (mnemonic == "je" || mnemonic == "jz") return zf ? 1 : 0;
-        if (mnemonic == "jne" || mnemonic == "jnz") return !zf ? 1 : 0;
-        if (mnemonic == "jb" || mnemonic == "jc" || mnemonic == "jnae") return cf ? 1 : 0;
-        if (mnemonic == "jae" || mnemonic == "jnc" || mnemonic == "jnb") return !cf ? 1 : 0;
-        if (mnemonic == "jbe" || mnemonic == "jna") return (cf || zf) ? 1 : 0;
-        if (mnemonic == "ja" || mnemonic == "jnbe") return (!cf && !zf) ? 1 : 0;
-        if (mnemonic == "jl" || mnemonic == "jnge") return (sf != of) ? 1 : 0;
-        if (mnemonic == "jge" || mnemonic == "jnl") return (sf == of) ? 1 : 0;
-        if (mnemonic == "jle" || mnemonic == "jng") return (zf || sf != of) ? 1 : 0;
-        if (mnemonic == "jg" || mnemonic == "jnle") return (!zf && sf == of) ? 1 : 0;
-        if (mnemonic == "js") return sf ? 1 : 0;
-        if (mnemonic == "jns") return !sf ? 1 : 0;
-        if (mnemonic == "jo") return of ? 1 : 0;
-        if (mnemonic == "jno") return !of ? 1 : 0;
-        if (mnemonic == "jp" || mnemonic == "jpe") return pf ? 1 : 0;
-        if (mnemonic == "jnp" || mnemonic == "jpo") return !pf ? 1 : 0;
+        if (mnemonic == "je" || mnemonic == "jz")
+            return zf ? 1 : 0;
+        if (mnemonic == "jne" || mnemonic == "jnz")
+            return !zf ? 1 : 0;
+        if (mnemonic == "jb" || mnemonic == "jc" || mnemonic == "jnae")
+            return cf ? 1 : 0;
+        if (mnemonic == "jae" || mnemonic == "jnc" || mnemonic == "jnb")
+            return !cf ? 1 : 0;
+        if (mnemonic == "jbe" || mnemonic == "jna")
+            return (cf || zf) ? 1 : 0;
+        if (mnemonic == "ja" || mnemonic == "jnbe")
+            return (!cf && !zf) ? 1 : 0;
+        if (mnemonic == "jl" || mnemonic == "jnge")
+            return (sf != of) ? 1 : 0;
+        if (mnemonic == "jge" || mnemonic == "jnl")
+            return (sf == of) ? 1 : 0;
+        if (mnemonic == "jle" || mnemonic == "jng")
+            return (zf || sf != of) ? 1 : 0;
+        if (mnemonic == "jg" || mnemonic == "jnle")
+            return (!zf && sf == of) ? 1 : 0;
+        if (mnemonic == "js")
+            return sf ? 1 : 0;
+        if (mnemonic == "jns")
+            return !sf ? 1 : 0;
+        if (mnemonic == "jo")
+            return of ? 1 : 0;
+        if (mnemonic == "jno")
+            return !of ? 1 : 0;
+        if (mnemonic == "jp" || mnemonic == "jpe")
+            return pf ? 1 : 0;
+        if (mnemonic == "jnp" || mnemonic == "jpo")
+            return !pf ? 1 : 0;
         return -1;
     }
 
@@ -237,4 +255,4 @@ namespace minidbg {
         }
         return out;
     }
-} // namespace minidbg
+} // namespace scdbg

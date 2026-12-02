@@ -1,5 +1,5 @@
-#ifndef MINIDBG_CONTEXT_HPP
-#define MINIDBG_CONTEXT_HPP
+#ifndef SCDBG_CONTEXT_HPP
+#define SCDBG_CONTEXT_HPP
 
 #include <cstdint>
 #include <iosfwd>
@@ -7,7 +7,7 @@
 #include <unordered_map>
 #include <vector>
 
-namespace minidbg {
+namespace scdbg {
     class debugger;
 
     struct debugger_config {
@@ -28,10 +28,11 @@ namespace minidbg {
     };
 
     bool is_valid_context_section(const std::string &name);
+    bool is_setting_keyword(const std::string &word);
     void print_context(debugger &dbg, debugger_config &cfg,
                        const std::vector<std::string> &override_sections = {});
     void print_config(const debugger_config &cfg, std::ostream &out,
                       const std::string &option = "");
-} // namespace minidbg
+} // namespace scdbg
 
 #endif
