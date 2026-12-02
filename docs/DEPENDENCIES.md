@@ -56,10 +56,10 @@ Phase 2A 用它完成 module/address_space 与共享库符号解析；Phase 2B �
 cmake -B build
 
 # 完全离线 / 不要 Capstone（走原始字节降级）
-cmake -B build -DMINIDBG_WITH_CAPSTONE=OFF
+cmake -B build -DSCDBG_WITH_CAPSTONE=OFF
 
 # 只用系统库，不允许联网
-cmake -B build -DMINIDBG_FETCH_CAPSTONE=OFF
+cmake -B build -DSCDBG_FETCH_CAPSTONE=OFF
 
 # 指定非标准前缀
 cmake -B build \

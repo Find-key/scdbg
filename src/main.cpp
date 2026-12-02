@@ -12,7 +12,11 @@
 #include "cli.hpp"
 #include "debugger.hpp"
 
-using namespace minidbg;
+#ifndef SCDBG_VERSION
+#define SCDBG_VERSION "version unavailable"
+#endif
+
+using namespace scdbg;
 
 namespace {
     // Ctrl-C 在目标运行时会同时发给调试器和目标。目标被 ptrace 跟踪，
@@ -93,7 +97,7 @@ int main(int argc, char *argv[]) {
         return 0;
     }
     if (opts.version) {
-        std::cout << "scdbg 0.1\n";
+        std::cout << "scdbg " << SCDBG_VERSION << '\n';
         return 0;
     }
 

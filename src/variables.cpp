@@ -12,7 +12,7 @@
 #include <stdexcept>
 #include <vector>
 
-namespace minidbg {
+namespace scdbg {
     namespace {
         void print_one_variable(debugger &dbg, const debug_variable &variable) {
             std::cout << "  " << variable.name;
@@ -78,4 +78,4 @@ namespace minidbg {
         }
         return out;
     }
-} // namespace minidbg
+} // namespace scdbg

@@ -1,4 +1,4 @@
-# 走向 gdb / pwndbg：minidbg 重构设计
+# 走向 gdb / pwndbg：scdbg 重构设计
 
 > 状态：draft v0.1
 >
@@ -147,12 +147,12 @@
 ### 3.1 目录布局
 
 ```
-minidbg/
+scdbg/
 ├── CMakeLists.txt
 ├── docs/
 │   ├── REFACTOR.md
 │   └── adr/                     # 架构决策记录，每个选型一篇
-├── include/minidbg/             # 公共头文件（可选，先与 src 同目录也行）
+├── include/scdbg/               # 公共头文件（可选，先与 src 同目录也行）
 ├── src/
 │   ├── main.cpp                 # 只负责解析 --args/-ex/--batch 并启动 session
 │   ├── cli/                     # repl、补全、帮助、颜色、配置
@@ -181,7 +181,7 @@ minidbg/
 ### 4.1 target：所有 ptrace 的唯一入口
 
 ```cpp
-namespace minidbg {
+namespace scdbg {
 
 enum class resume_mode { cont, step_insn };
 
@@ -225,7 +225,7 @@ public:
     virtual result<void> kill() = 0;
 };
 
-} // namespace minidbg
+} // namespace scdbg
 ```
 
 要点：
@@ -528,9 +528,9 @@ void session::on_stop(const stop_event &);   // 分发事件 → context 渲染 
 ### Phase 6：命令层与上下文（1–2 周）✅ 已完成
 
 - 命令注册表、显式别名、子命令、`help`、补全（命令/符号/文件）。
-- `set` / `show`、初始化文件 `~/.scdbginit`（兼容 `~/.minidbginit`）、历史持久化。
+- `set` / `show`、初始化文件 `~/.scdbginit`、历史持久化。
 - 停止时自动 context：源码、寄存器、反汇编、栈、bt；可配置 section 开关与颜色。
-- 提示符显示状态（`(minidbg) [stopped]`），日志（`set logging`）。
+- 提示符显示状态（`(scdbg) [stopped]`），日志（`set logging`）。
 
 **DoD**：20 个场景用最少输入完成；context 可开关；`help` 覆盖所有命令。
 
@@ -580,14 +580,14 @@ dbg.events.stop += on_stop
 **集成测试**：`--batch` + 脚本化会话 + golden 输出。
 
 ```bash
-./build/minidbg --batch \
+./build/scdbg --batch \
   -ex 'break main' -ex 'run' -ex 'bt' -ex 'p argc' \
   -- ./tests/programs/hello
 ```
 
 断言关键行，而不是整段输出（地址随机）。配合 `set disable-randomization on` 或按 `0x[0-9a-f]+` 正则归一化。
 
-**差分测试**：同一程序分别用 gdb 和 minidbg 跑 `bt` / `info registers` / `x/8gx $rsp`，比较语义。这是查展开和寄存器错误最有效的方法。
+**差分测试**：同一程序分别用 gdb 和 scdbg 跑 `bt` / `info registers` / `x/8gx $rsp`，比较语义。这是查展开和寄存器错误最有效的方法。
 
 **模糊测试**：对 DWARF/ELF 读取器跑 libFuzzer（喂损坏的 `.debug_info`），确保不会崩。你现在解析器是手写的，更需要。
 

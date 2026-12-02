@@ -23,7 +23,7 @@
 #include <string>
 #include <vector>
 
-namespace minidbg {
+namespace scdbg {
     namespace {
         struct examine_spec {
             std::size_t count{1};
@@ -730,4 +730,4 @@ namespace minidbg {
         std::cout << "  PIE:      " << (pie ? "PIE enabled" : "No PIE") << "\n";
         std::cout << "  Fortify:  " << (fortify ? "Enabled" : "Disabled") << "\n";
     }
-} // namespace minidbg
+} // namespace scdbg

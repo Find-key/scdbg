@@ -1,6 +1,6 @@
 #include "symbol.hpp"
 
-namespace minidbg {
+namespace scdbg {
     std::string to_string(symbol_type st) {
         switch (st) {
         case symbol_type::notype:
@@ -34,4 +34,4 @@ namespace minidbg {
             return symbol_type::notype;
         }
     }
-} // namespace minidbg
+} // namespace scdbg

@@ -12,7 +12,7 @@
 #include <iostream>
 #include <sstream>
 
-namespace minidbg {
+namespace scdbg {
     namespace {
         void print_banner(const std::string &title, bool color) {
             const int width = terminal_width();
@@ -164,4 +164,4 @@ namespace minidbg {
                 << " (file: " << cfg.logging_file << ")\n";
         }
     }
-} // namespace minidbg
+} // namespace scdbg

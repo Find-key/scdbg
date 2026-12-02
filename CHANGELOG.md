@@ -10,7 +10,7 @@
 
 - **pwndbg 风格 UI 升级**：新增 `include/theme.hpp` / `src/theme.cpp`，实现全局内存权限语义着色（代码红 / 栈粉 / 堆绿 / 可写黄 / 只读蓝）、自适应终端宽度居中 Unicode 横幅、`REGISTERS` 单列望远镜展开 + 跨停点变化 `*REG` 高亮 + `EFLAGS` 标志位解码、望远镜 ASCII 字符串与 Capstone 单指令预览、`DISASM` 语法着色与条件跳转预测（`✔ JUMP TAKEN` / `✘ NOT TAKEN`）、`vmmap` 语义配色、`set context-clear on|off` 清屏重绘，以及交互 TTY 默认自动开启 `color`；新增 `phase6_pwndbg_ui`，总计 119 个集成用例。
 - **Phase 7 glibc 堆视图与 `errno`**：新增 `include/heap.hpp` / `src/heap.cpp`，实现 `heap [count]`、`tcache`（兼容 glibc 2.30–2.41 与 2.42+ `tcache_perthread_struct`，支持 safe-linking 解码与环/损坏检测）、`bins`（`tcachebins` + arena free bins + `<main_arena>` 标注）、`vis` / `vis_heap_chunks`（支持彩色分块 hex/ASCII 视图）以及 `errno`（通过 `__errno_location` GOTTPOFF + `fs_base` 动态读取）；新增集成用例 `phase7_heap_tcache_bins_vis_errno`，总计 118 个集成用例。
-- **Phase 6 命令层与上下文面板**：新增 `command_registry`（统一命令/显式别名/子命令、`help [cmd]`、linenoise Tab 补全与 `~/.scdbg_history` 持久化）、`context`（`ctx`）面板与停点自动渲染、`set`/`show` 配置（`context` / `context-sections` / `color` / `prompt` / `logging`）、`source <file>` 与交互启动自动加载 `~/.scdbginit`（或 `~/.minidbginit`）；新增单元测试与 3 个集成用例（`phase6_help_and_settings` / `phase6_context_on_stop` / `phase6_logging_and_source`），总计 117 个集成用例。
+- **Phase 6 命令层与上下文面板**：新增 `command_registry`（统一命令/显式别名/子命令、`help [cmd]`、linenoise Tab 补全与 `~/.scdbg_history` 持久化）、`context`（`ctx`）面板与停点自动渲染、`set`/`show` 配置（`context` / `context-sections` / `color` / `prompt` / `logging`）、`source <file>` 与交互启动自动加载 `~/.scdbginit`；新增单元测试与 3 个集成用例（`phase6_help_and_settings` / `phase6_context_on_stop` / `phase6_logging_and_source`），总计 117 个集成用例。
 - **Phase 5 完成**：在核心类型/表达式基础上补齐多维数组完整布局（多 `DW_TAG_subrange_type` 嵌套）、位域（DWARF3 `DW_AT_bit_offset` 与 DWARF4/5 `DW_AT_data_bit_offset` 读写、有符号扩展、`&` 取址报错）、匿名 `struct`/`union` 成员递归查找与打印，以及 inline 作用域局部变量（`dwarf_getscopes_die` 词法父链 + `DW_OP_breg*` 寄存器相对位置）；新增 `expr_multidim_array` / `expr_bitfield_anon` / `expr_inline_locals`，集成测试增至 114 个。
 - **Phase 5 核心**：`type_info` 类型图、`p` / `ptype` / `set`、`$reg`/变量/`*`/`&`/`.`/`->`/`[]`、基础 cast、结构体/数组/指针打印和赋值；条件断点复用表达式，`variables` 对聚合类型做类型化打印；新增 `expr_structs` / `expr_condition` 用例，总计 111 个集成用例。
 - **Phase 4 CFI**：`unwinder` 基于 libdwfl 的 `.eh_frame` / `.debug_frame`，支持信号帧、inline 帧、`-O2` / `-fomit-frame-pointer`；无 CFI 时使用有界、校验的 rbp 链 fallback。`bt` / `finish` / `next` / `frames` / `variables` 共享每停点 frame cache。新增 34 个集成用例和 `unwind_edges` 单元测试（Phase 4 后 109；Phase 5 后总计 111）。
@@ -36,7 +36,7 @@
   - 单元测试（CLI / 字符串 / LEB128）
   - 119 个集成用例（PIE / 非 PIE / DWARF4 / DWARF5 / 无调试信息 / 崩溃 / 参数 / attach / 信号 / x / search / GOT / PLT / checksec / 反汇编 / libc 符号 / 断点管理器 / CFI / 类型表达式 / 命令层 / context / pwndbg UI / glibc 堆与 errno）
   - `ctrl_c` pty 测试
-  - CTest / GitHub Actions / `MINIDBG_SANITIZE` ASan+UBSan 选项
+  - CTest / GitHub Actions / `SCDBG_SANITIZE` ASan+UBSan 选项
 - **文档**：`docs/REFACTOR.md`、`docs/TESTING.md`、`docs/DEPENDENCIES.md`。
 
 ### Changed
@@ -44,7 +44,7 @@
 - libelfin 仅保留 ELF reader，不再编译或链接旧 DWARF reader；系统 libdw 作为必需依赖，CI 安装 libdw-dev/libelf-dev/pkg-config。示例使用编译器默认 DWARF 版本。
 
 - `x` / `tele` / `watch` / `awatch` 的地址参数统一复用表达式引擎，支持 `&x`、`n1.next`、`arr`、`$rsp+8`。
-- 可执行文件由 `mydbg` 更名为 `scdbg`；`--version`、提示符、usage 和集成测试参数（`--scdbg`）同步更新。项目名/命名空间仍为 minidbg。
+- 可执行文件、CMake 项目名、C++ 命名空间（`scdbg`）、构建选项（`SCDBG_*`）与测试目标已全部统一为 `scdbg`；`--version`、提示符、usage 和集成测试参数（`--scdbg`）同步更新。
 - `symbol` 输出改为**运行时地址 + 所属模块**（例如 `printf func 0x... libc.so.6`）。
 - `bt` / `stack` 的代码指针可以显示 libc 符号（如 `_IO_printf`、`puts`、`__libc_start_main`）。
 - `x/i` 从“打印 8 字节机器码”改为真正的逐条反汇编。

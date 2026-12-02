@@ -1,5 +1,5 @@
-#ifndef MINIDBG_BREAKPOINT_HPP
-#define MINIDBG_BREAKPOINT_HPP
+#ifndef SCDBG_BREAKPOINT_HPP
+#define SCDBG_BREAKPOINT_HPP
 
 #include "registers.hpp"
 #include <cstdint>
@@ -8,7 +8,7 @@
 #include <string>
 #include <vector>
 
-namespace minidbg {
+namespace scdbg {
     class target;
 
     class bp_location {
@@ -77,6 +77,6 @@ namespace minidbg {
         std::map<int, breakpoint> m_breakpoints;
         std::map<std::uintptr_t, bp_location> m_sites;
     };
-} // namespace minidbg
+} // namespace scdbg
 
 #endif

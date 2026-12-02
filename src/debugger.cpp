@@ -27,7 +27,7 @@
 #include "variables.hpp"
 #include "vmmap.hpp"
 
-namespace minidbg {
+namespace scdbg {
     namespace {
         target &checked_target(target *t) {
             if (!t) throw std::runtime_error("debugger requires a target");
@@ -240,17 +240,11 @@ namespace minidbg {
         const char *home = std::getenv("HOME");
         if (!home || !*home)
             return;
-        const std::string candidates[] = {
-            std::string(home) + "/.scdbginit",
-            std::string(home) + "/.minidbginit",
-        };
-        for (const auto &path : candidates) {
-            std::ifstream probe(path);
-            if (probe.good()) {
-                probe.close();
-                source_file(path);
-                break;
-            }
+        const std::string init_path = std::string(home) + "/.scdbginit";
+        std::ifstream probe(init_path);
+        if (probe.good()) {
+            probe.close();
+            source_file(init_path);
         }
     }
 
@@ -1451,7 +1445,7 @@ namespace minidbg {
         const auto entries = read_process_maps(m_pid);
         if (entries.empty()) {
             std::cerr << "warning: cannot read /proc/" << m_pid
-                      << "/maps; PIE base is unknown (break by symbol may fail).\n";
+                      << "/maps; PIE base unavailable (break by symbol may fail).\n";
             return;
         }
 
@@ -1469,7 +1463,7 @@ namespace minidbg {
         }
 
         std::cerr << "warning: could not locate '" << target
-                  << "' in /proc/<pid>/maps; PIE base is unknown.\n";
+                  << "' in /proc/<pid>/maps; PIE base unavailable.\n";
     }
 
     std::uint64_t debugger::offset_load_address(std::uint64_t addr) const {
@@ -1996,4 +1990,4 @@ namespace minidbg {
         resolve_pending_breakpoints();
     }
 
-} // namespace minidbg
+} // namespace scdbg

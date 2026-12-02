@@ -1,5 +1,5 @@
-#ifndef MINIDBG_REGISTERS_HPP
-#define MINIDBG_REGISTERS_HPP
+#ifndef SCDBG_REGISTERS_HPP
+#define SCDBG_REGISTERS_HPP
 
 #include <array>
 #include <cstddef>
@@ -7,7 +7,7 @@
 #include <string>
 #include <sys/types.h>
 
-namespace minidbg {
+namespace scdbg {
     class target;
 
     enum class reg {
@@ -57,6 +57,6 @@ namespace minidbg {
 
     // 找不到名字时返回 false，不返回 end() 解引用。
     bool find_register(const std::string &name, reg &out);
-} // namespace minidbg
+} // namespace scdbg
 
 #endif

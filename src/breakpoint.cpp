@@ -11,7 +11,7 @@
 #include <sstream>
 #include <stdexcept>
 
-namespace minidbg {
+namespace scdbg {
 
     namespace {
         std::string addr_string(std::uintptr_t addr) {
@@ -329,4 +329,4 @@ namespace minidbg {
                 site.second.m_saved_data = original[site.first - addr];
     }
 
-} // namespace minidbg
+} // namespace scdbg

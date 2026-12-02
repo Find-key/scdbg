@@ -5,7 +5,7 @@
 #include <iostream>
 #include <map>
 #include <stdexcept>
-using namespace minidbg;
+using namespace scdbg;
 #define CHECK(condition) do { if (!(condition)) throw std::runtime_error("unwind edge check failed: " #condition); } while (false)
 struct test_target : target {
  std::map<std::uint64_t,std::uint64_t> memory{{0x8100,0x8200},{0x8108,0x1200},{0x8200,0},{0x8208,0x1300}};

@@ -16,7 +16,7 @@
 #include <unordered_map>
 #include <vector>
 
-namespace minidbg {
+namespace scdbg {
     namespace {
         struct heap_region {
             std::uint64_t start{0};
@@ -497,4 +497,4 @@ namespace minidbg {
         std::cout << "errno = " << std::dec << err << " (" << std::strerror(err) << ") @ "
                   << hex64(errno_addr) << "\n";
     }
-} // namespace minidbg
+} // namespace scdbg

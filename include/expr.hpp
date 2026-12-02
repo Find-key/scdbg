@@ -1,5 +1,5 @@
-#ifndef MINIDBG_EXPR_HPP
-#define MINIDBG_EXPR_HPP
+#ifndef SCDBG_EXPR_HPP
+#define SCDBG_EXPR_HPP
 
 #include "debug_info.hpp"
 #include "registers.hpp"
@@ -8,7 +8,7 @@
 #include <memory>
 #include <string>
 
-namespace minidbg {
+namespace scdbg {
     class debugger;
 
     struct expr_value {
@@ -34,6 +34,6 @@ namespace minidbg {
 
     bool variable_is_aggregate(const debug_variable &variable);
     void print_debug_variable_value(debugger &dbg, const debug_variable &variable);
-} // namespace minidbg
+} // namespace scdbg
 
 #endif

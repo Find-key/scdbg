@@ -18,7 +18,7 @@
 #include <string>
 #include <vector>
 
-namespace minidbg {
+namespace scdbg {
     namespace {
         constexpr int kDefaultCount = 16;
         constexpr int kMaxTelescopeDepth = 4;
@@ -88,7 +88,7 @@ namespace minidbg {
             auto inlines = have_debug ? dbg.inline_frames_at(f.lookup_pc)
                                       : std::vector<inline_function>{};
             auto name = dbg.symbolize(f.lookup_pc);
-            if (name.empty()) name = "<unknown>";
+            if (name.empty()) name = "<symbol unavailable>";
             std::cout << "frame " << std::dec << i << ": " << name << "  pc=0x" << std::hex << f.pc;
             if (f.known[6]) std::cout << "  rbp=0x" << f.rbp;
             else std::cout << "  rbp=<unavailable>";
@@ -122,4 +122,4 @@ namespace minidbg {
         if (!snapshot.error.empty()) std::cout << "  (unwind stopped: " << snapshot.error << ")\n";
         if (snapshot.truncated) std::cout << "  (frames truncated)\n";
     }
-} // namespace minidbg
+} // namespace scdbg

@@ -8,19 +8,8 @@
 #include <limits.h>
 #include <unistd.h>
 
-namespace minidbg {
+namespace scdbg {
     namespace {
-        unsigned load_le16(const unsigned char *p) {
-            return static_cast<unsigned>(p[0] | (p[1] << 8));
-        }
-
-        std::uint32_t load_le32(const unsigned char *p) {
-            return static_cast<std::uint32_t>(p[0]) |
-                   (static_cast<std::uint32_t>(p[1]) << 8) |
-                   (static_cast<std::uint32_t>(p[2]) << 16) |
-                   (static_cast<std::uint32_t>(p[3]) << 24);
-        }
-
         std::string real_path(const std::string &path) {
             char resolved[PATH_MAX];
             if (realpath(path.c_str(), resolved) != nullptr) {
@@ -35,27 +24,6 @@ namespace minidbg {
             std::vector<map_entry> mappings;
         };
     } // namespace
-
-    int elf_dwarf_version(const elf::elf &image) {
-        if (!image.valid()) {
-            return 0;
-        }
-
-        const auto &section = image.get_section(".debug_info");
-        if (!section.valid() || section.data() == nullptr || section.size() < 6) {
-            return 0;
-        }
-
-        const auto *p = static_cast<const unsigned char *>(section.data());
-        const std::uint32_t length = load_le32(p);
-        if (length == 0xffffffffU) {
-            if (section.size() < 14) {
-                return 0;
-            }
-            return static_cast<int>(load_le16(p + 12));
-        }
-        return static_cast<int>(load_le16(p + 4));
-    }
 
     bool module::contains(std::uintptr_t runtime_addr) const {
         for (const auto &mapping : mappings) {
@@ -243,4 +211,4 @@ namespace minidbg {
         }
         return found;
     }
-} // namespace minidbg
+} // namespace scdbg

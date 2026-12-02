@@ -1,5 +1,5 @@
-#ifndef MINIDBG_DEBUG_INFO_HPP
-#define MINIDBG_DEBUG_INFO_HPP
+#ifndef SCDBG_DEBUG_INFO_HPP
+#define SCDBG_DEBUG_INFO_HPP
 
 #include <cstddef>
 #include <cstdint>
@@ -7,7 +7,7 @@
 #include <string>
 #include <vector>
 
-namespace minidbg {
+namespace scdbg {
     struct source_line {
         uint64_t address = 0;
         unsigned line = 0;
@@ -96,6 +96,6 @@ namespace minidbg {
         struct impl;
         std::shared_ptr<impl> m_impl;
     };
-} // namespace minidbg
+} // namespace scdbg
 
 #endif

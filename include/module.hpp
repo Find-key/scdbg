@@ -1,5 +1,5 @@
-#ifndef MINIDBG_MODULE_HPP
-#define MINIDBG_MODULE_HPP
+#ifndef SCDBG_MODULE_HPP
+#define SCDBG_MODULE_HPP
 
 #include "maps.hpp"
 #include "symbol.hpp"
@@ -13,7 +13,7 @@
 #include <sys/types.h>
 #include <vector>
 
-namespace minidbg {
+namespace scdbg {
     // 一个已加载的 ELF 模块（主程序 / 共享库 / ld.so）。
     struct module {
         std::string path;
@@ -51,12 +51,9 @@ namespace minidbg {
         std::string m_main_real;
     };
 
-    // 从 .debug_info 的第一个 CU 头读 DWARF 版本；没有调试信息返回 0。
-    int elf_dwarf_version(const elf::elf &image);
-
     // 在指定模块的 DWARF / ELF 符号表中查找包含 link_pc 的函数 / 符号。
     bool find_elf_symbol(const elf::elf &image, std::uint64_t link_addr, symbol &out,
                          std::uint64_t &offset);
-} // namespace minidbg
+} // namespace scdbg
 
 #endif

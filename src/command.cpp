@@ -7,7 +7,7 @@
 #include <ostream>
 #include <set>
 
-namespace minidbg {
+namespace scdbg {
     namespace {
         bool starts_with(const std::string &text, const std::string &prefix) {
             return text.size() >= prefix.size() &&
@@ -212,4 +212,4 @@ namespace minidbg {
         reg.add({"quit", {"q"}, "quit", "Quit scdbg (Ctrl-D also works)", {}, true, false});
         return reg;
     }
-} // namespace minidbg
+} // namespace scdbg

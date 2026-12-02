@@ -10,7 +10,7 @@
 #include <sys/ioctl.h>
 #include <unistd.h>
 
-namespace minidbg {
+namespace scdbg {
     namespace {
         std::string hex_str(std::uint64_t v) {
             std::ostringstream os;
@@ -237,4 +237,4 @@ namespace minidbg {
         }
         return out;
     }
-} // namespace minidbg
+} // namespace scdbg

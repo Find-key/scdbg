@@ -13,7 +13,7 @@
 #include <sstream>
 #include <vector>
 
-namespace minidbg {
+namespace scdbg {
     namespace {
         using type_ptr = std::shared_ptr<type_info>;
 
@@ -915,7 +915,7 @@ namespace minidbg {
                 format = 'x';
             auto type = underlying(value.type);
             if (!type) {
-                std::cout << "<unknown>";
+                std::cout << "<type unavailable>";
                 return;
             }
             if (type->type == type_info::kind::pointer) {
@@ -966,8 +966,8 @@ namespace minidbg {
                     continue;
                 }
                 std::cout << std::string(static_cast<std::size_t>(indent), ' ')
-                          << (member.type ? member.type->name : std::string("?")) << " "
-                          << member.name;
+                          << (member.type ? member.type->name : std::string("<type unavailable>"))
+                          << " " << member.name;
                 if (member.bit_size > 0)
                     std::cout << " : " << member.bit_size;
                 std::cout << ";\n";
@@ -1120,4 +1120,4 @@ namespace minidbg {
         print_value(dbg, value, 0, 0);
     }
 
-} // namespace minidbg
+} // namespace scdbg

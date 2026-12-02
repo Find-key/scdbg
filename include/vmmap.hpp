@@ -1,11 +1,11 @@
-#ifndef MINIDBG_VMMAP_HPP
-#define MINIDBG_VMMAP_HPP
+#ifndef SCDBG_VMMAP_HPP
+#define SCDBG_VMMAP_HPP
 #include <cstdint>
 #include <sys/types.h>
 
-namespace minidbg {
+namespace scdbg {
     void print_vmmap(pid_t pid, uint64_t pc, bool color = false);
 
-} // namespace minidbg
+} // namespace scdbg
 
 #endif

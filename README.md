@@ -1,4 +1,4 @@
-# minidbg (`scdbg`)
+# scdbg
 
 **一个用 C++ 编写的 Linux x86-64 命令行调试器，面向日常源码调试与 pwn 实战。**
 
@@ -33,7 +33,7 @@ sudo apt-get install -y build-essential cmake pkg-config libdw-dev libelf-dev li
 sudo apt-get install -y python3 gdb binutils
 ```
 
-> 未安装 `libcapstone-dev` 时 CMake 默认 FetchContent 拉取固定版本 `5.0.3`；完全离线构建可加 `-DMINIDBG_WITH_CAPSTONE=OFF`（反汇编自动降级为原始字节）。
+> 未安装 `libcapstone-dev` 时 CMake 默认 FetchContent 拉取固定版本 `5.0.3`；完全离线构建可加 `-DSCDBG_WITH_CAPSTONE=OFF`（反汇编自动降级为原始字节）。
 
 ### 构建与测试
 
@@ -46,7 +46,7 @@ ctest --test-dir build --output-on-failure
 CTest 包含 4 组测试：`unit`、`unwind_edges`、`integration`（119 个用例）与 `ctrl_c`。Sanitizer 构建：
 
 ```bash
-cmake -B build-asan -DMINIDBG_SANITIZE=ON
+cmake -B build-asan -DSCDBG_SANITIZE=ON
 cmake --build build-asan -j"$(nproc)"
 ctest --test-dir build-asan --output-on-failure
 ```
@@ -147,7 +147,7 @@ set prompt status
 ## 项目结构
 
 ```text
-minidbg/
+scdbg/
 ├── CMakeLists.txt      # 构建与 CTest 配置（产物名 scdbg）
 ├── include/            # 模块头文件（target / module / debug_info / unwinder / expr / command / context / theme / heap / pwn 等）
 ├── src/                # 调试器实现

@@ -4,7 +4,7 @@
 #include <fstream>
 #include <sstream>
 
-namespace minidbg {
+namespace scdbg {
     std::vector<map_entry> read_process_maps(pid_t pid) {
         std::vector<map_entry> entries;
         std::ifstream maps("/proc/" + std::to_string(pid) + "/maps");
@@ -52,4 +52,4 @@ namespace minidbg {
 
         return entries;
     }
-} // namespace minidbg
+} // namespace scdbg

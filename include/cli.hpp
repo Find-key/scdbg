@@ -1,11 +1,11 @@
-#ifndef MINIDBG_CLI_HPP
-#define MINIDBG_CLI_HPP
+#ifndef SCDBG_CLI_HPP
+#define SCDBG_CLI_HPP
 
 #include <string>
 #include <sys/types.h>
 #include <vector>
 
-namespace minidbg {
+namespace scdbg {
     struct cli_options {
         std::string program;
         std::vector<std::string> program_args;
@@ -19,14 +19,14 @@ namespace minidbg {
     };
 
     // 解析命令行。支持：
-    //   minidbg [options] PROGRAM [ARGS...]
-    //   minidbg [options] --args PROGRAM [ARGS...]
-    //   minidbg [options] -- PROGRAM [ARGS...]
-    //   minidbg [options] --attach PID
+    //   scdbg [options] PROGRAM [ARGS...]
+    //   scdbg [options] --args PROGRAM [ARGS...]
+    //   scdbg [options] -- PROGRAM [ARGS...]
+    //   scdbg [options] --attach PID
     //   -ex/--command CMD（可重复）、--batch、--help、--version
     cli_options parse_cli(int argc, char *argv[]);
 
     std::string usage_text();
-} // namespace minidbg
+} // namespace scdbg
 
 #endif

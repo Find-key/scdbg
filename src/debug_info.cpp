@@ -14,7 +14,7 @@
 #include <unordered_map>
 #include <utility>
 
-namespace minidbg {
+namespace scdbg {
     namespace {
         std::string attribute_string(Dwarf_Die &die, unsigned code) {
             Dwarf_Attribute attr;
@@ -368,7 +368,7 @@ namespace minidbg {
             switch (tag) {
             case DW_TAG_base_type: {
                 info->type = type_info::kind::base;
-                info->name = name.empty() ? "?" : name;
+                info->name = name.empty() ? "<type unavailable>" : name;
                 Dwarf_Attribute attr;
                 Dwarf_Word encoding = 0;
                 auto *enc = dwarf_attr_integrate(&die, DW_AT_encoding, &attr);
@@ -444,7 +444,7 @@ namespace minidbg {
                            info->size >= elem->size) {
                     dims[0] = info->size / elem->size;
                 }
-                const std::string base_name = elem ? elem->name : std::string("?");
+                const std::string base_name = elem ? elem->name : std::string("<type unavailable>");
                 auto build_array_name = [&](std::size_t from) {
                     std::string out = base_name + " ";
                     for (std::size_t i = from; i < dims.size(); ++i)
@@ -579,7 +579,7 @@ namespace minidbg {
             }
             case DW_TAG_typedef: {
                 info->type = type_info::kind::alias;
-                info->name = name.empty() ? "?" : name;
+                info->name = name.empty() ? "<type unavailable>" : name;
                 Dwarf_Die target;
                 if (referenced_type(target))
                     info->target = resolve_type(target, depth + 1);
@@ -599,7 +599,7 @@ namespace minidbg {
                                      tag == DW_TAG_volatile_type ? "volatile " :
                                      tag == DW_TAG_restrict_type ? "restrict " : "atomic ";
                 info->name = std::string(prefix) +
-                             (info->target ? info->target->name : std::string("?"));
+                             (info->target ? info->target->name : std::string("<type unavailable>"));
                 if (info->target && info->size == 0)
                     info->size = info->target->size;
                 break;
@@ -617,7 +617,7 @@ namespace minidbg {
             }
             default:
                 info->type = type_info::kind::unknown;
-                info->name = name.empty() ? "?" : name;
+                info->name = name.empty() ? "<type unavailable>" : name;
                 break;
             }
             return info;
@@ -934,4 +934,4 @@ namespace minidbg {
         m_impl->scope_variables(cu, link_pc, frame_base, frame_base_kind, names, result);
         return result;
     }
-} // namespace minidbg
+} // namespace scdbg

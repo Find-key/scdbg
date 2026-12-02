@@ -8,7 +8,7 @@
 #include <iostream>
 #include <string>
 
-namespace minidbg {
+namespace scdbg {
     void print_vmmap(pid_t pid, uint64_t pc, bool color) {
         const auto entries = read_process_maps(pid);
         if (entries.empty()) {
@@ -46,4 +46,4 @@ namespace minidbg {
         }
     }
 
-} // namespace minidbg
+} // namespace scdbg

@@ -10,7 +10,7 @@
 #include <cstdlib>
 #include <memory>
 
-namespace minidbg {
+namespace scdbg {
     namespace {
         constexpr std::size_t dwarf_rbp = 6;
         constexpr std::size_t dwarf_rsp = 7;
@@ -158,6 +158,7 @@ namespace minidbg {
                     context.result.frames.push_back(context.initial);
                     return DWARF_CB_OK;
                 }
+                const auto &previous = context.result.frames.back();
 #if _ELFUTILS_VERSION >= 193
                 // Use our bounded, mapping-checked frame-pointer fallback rather
                 // than accepting the architecture backend's unvalidated chain.
@@ -165,7 +166,6 @@ namespace minidbg {
                     return DWARF_CB_ABORT;
                 }
 #else
-                const auto &previous = context.result.frames.back();
                 if (!has_cfi(context.session, previous.lookup_pc))
                     return DWARF_CB_ABORT;
 #endif
@@ -173,13 +173,12 @@ namespace minidbg {
                     context.invalid_frame = true;
                     return DWARF_CB_ABORT;
                 }
-                for (const auto &previous : context.result.frames) {
-                    if (previous.pc == frame.pc && previous.sp == frame.sp) {
+                for (const auto &seen : context.result.frames) {
+                    if (seen.pc == frame.pc && seen.sp == frame.sp) {
                         context.invalid_frame = true;
                         return DWARF_CB_ABORT;
                     }
                 }
-                const auto &previous = context.result.frames.back();
                 if (!frame.activation && previous.known[dwarf_rsp] &&
                     frame.known[dwarf_rsp] && frame.sp < previous.sp) {
                     context.invalid_frame = true;
@@ -305,7 +304,7 @@ namespace minidbg {
 
         std::string dwfl_error(const char *prefix) {
             const char *detail = dwfl_errmsg(-1);
-            return std::string(prefix) + (detail ? detail : "unknown elfutils error");
+            return std::string(prefix) + (detail ? detail : "elfutils error detail unavailable");
         }
     } // namespace
 
@@ -422,4 +421,4 @@ namespace minidbg {
         }
         return result;
     }
-} // namespace minidbg
+} // namespace scdbg

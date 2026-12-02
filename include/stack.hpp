@@ -1,9 +1,9 @@
-#ifndef MINIDBG_STACK_HPP
-#define MINIDBG_STACK_HPP
+#ifndef SCDBG_STACK_HPP
+#define SCDBG_STACK_HPP
 
 #include <cstdint>
 
-namespace minidbg {
+namespace scdbg {
     class debugger;
 
     void print_stack(debugger &dbg, int count = 16);
@@ -11,6 +11,6 @@ namespace minidbg {
     void print_telescope(debugger &dbg, uint64_t address, int count);
 
     void print_frames(debugger &dbg);
-} // namespace minidbg
+} // namespace scdbg
 
 #endif

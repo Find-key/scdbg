@@ -1,5 +1,5 @@
-#ifndef MINIDBG_DEBUGGER_HPP
-#define MINIDBG_DEBUGGER_HPP
+#ifndef SCDBG_DEBUGGER_HPP
+#define SCDBG_DEBUGGER_HPP
 
 #include "breakpoint.hpp"
 #include "command.hpp"
@@ -20,7 +20,7 @@
 #include <utility>
 #include <vector>
 
-namespace minidbg {
+namespace scdbg {
     class debugger {
     public:
         debugger(std::string prog_name, std::unique_ptr<target> t, bool attached = false);
@@ -177,6 +177,6 @@ namespace minidbg {
         std::unique_ptr<log_sink> m_log_sink;
         int m_source_depth{0};
     };
-} // namespace minidbg
+} // namespace scdbg
 
 #endif

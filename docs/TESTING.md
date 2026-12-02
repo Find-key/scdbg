@@ -4,7 +4,7 @@
 >
 > 目标：一条命令能验证改动，关键行为有回归测试，手工测试覆盖终端交互与真实目标。
 >
-> 已验证环境：CMake 4.2.3 / GCC 15.2 / Python 3.12 / libdw 0.194；普通、FetchContent Capstone、`MINIDBG_WITH_CAPSTONE=OFF`、`MINIDBG_SANITIZE=ON` 均为 `4/4` 通过（unit / unwind_edges / 119-case integration / ctrl_c）。
+> 已验证环境：CMake 4.2.3 / GCC 15.2 / Python 3.12 / libdw 0.194；普通、FetchContent Capstone、`SCDBG_WITH_CAPSTONE=OFF`、`SCDBG_SANITIZE=ON` 均为 `4/4` 通过（unit / unwind_edges / 119-case integration / ctrl_c）。
 
 ## 1. 一键：CMake + CTest
 
@@ -18,7 +18,7 @@ ctest --test-dir build --output-on-failure
 
 | 名称 | 内容 |
 |------|------|
-| `unit` | CLI 解析、字符串工具、LEB128 的单元测试 |
+| `unit` | CLI 解析、命令注册表与字符串/数字工具的单元测试 |
 | `unwind_edges` | 合成 target 的 unwinder 边界：截断、循环、坏栈、读内存失败、无 CFI fallback |
 | `integration` | 119 个脚本化用例：PIE / 非 PIE / DWARF4 / DWARF5 / CFI / 类型表达式 / 命令层 / context / pwndbg UI / glibc 堆与 errno / 无调试信息 / 崩溃 / 参数 / attach / 信号 / x / search / GOT / PLT / checksec / 反汇编 |
 | `ctrl_c` | 在 pty 中运行死循环目标，发送 Ctrl-C，验证回到提示符 |
@@ -36,24 +36,24 @@ cmake --build build-release -j
 ctest --test-dir build-release --output-on-failure
 
 # ASan + UBSan
-cmake -B build-asan -DMINIDBG_SANITIZE=ON
+cmake -B build-asan -DSCDBG_SANITIZE=ON
 cmake --build build-asan -j
 ctest --test-dir build-asan --output-on-failure
 
 # 离线 / 不要 Capstone：验证降级路径
-cmake -B build-nocap -DMINIDBG_WITH_CAPSTONE=OFF
+cmake -B build-nocap -DSCDBG_WITH_CAPSTONE=OFF
 cmake --build build-nocap -j
 ctest --test-dir build-nocap --output-on-failure
 
 # 只用系统 Capstone，不联网
-cmake -B build -DMINIDBG_FETCH_CAPSTONE=OFF
+cmake -B build -DSCDBG_FETCH_CAPSTONE=OFF
 ```
 
 ## 2. 单独运行
 
 ```bash
 # 单元测试
-./build/minidbg_unit_tests
+./build/scdbg_unit_tests
 
 # 全部集成测试（Capstone 构建）
 python3 tests/integration/run_tests.py --scdbg ./build/scdbg --require-disasm
@@ -70,7 +70,7 @@ python3 tests/integration/ctrl_c.py --scdbg ./build/scdbg
 
 `run_tests.py` 会自动把测试目标编译到临时目录，不会污染仓库。它会在输出里打印每个用例的 `[PASS]` / `[FAIL]`，最后给出 `N test(s) run, M failure(s)`；有失败时退出码为 1。
 
-`--require-disasm`：如果二进制是用 `-DMINIDBG_WITH_CAPSTONE=OFF` 构建的，反汇编相关用例会失败而不是静默通过。
+`--require-disasm`：如果二进制是用 `-DSCDBG_WITH_CAPSTONE=OFF` 构建的，反汇编相关用例会失败而不是静默通过。
 
 > `break printf` 可以在启动时建立 pending 断点；一次 `c` 即可在首次调用命中。新增 `bp_*` 测试覆盖管理、条件、命令、动态库生命周期、共享内部停点、硬件 watchpoint、单步与信号。
 
@@ -222,14 +222,14 @@ g++ -g0 -O0 examples/hello.cpp -o /tmp/hello0
 
 ### 单元测试
 
-在 `tests/unit/test_utils.cpp` 里加 `check(...)`；它只链接 `utils.cpp` / `dwarf_util.cpp` / `cli.cpp` / `command.cpp`，不依赖 libelfin 或 Capstone，适合放纯函数测试。
+在 `tests/unit/test_utils.cpp` 里加 `check(...)`；它只链接 `utils.cpp` / `cli.cpp` / `command.cpp`，不依赖 libelfin 或 Capstone，适合放纯函数测试。
 
 ## 6. CI
 
 [CI workflow](../.github/workflows/ci.yml) 做两件事：
 
 - `ubuntu-latest` 上安装 `libcapstone-dev`
-- 矩阵 `MINIDBG_SANITIZE=OFF/ON`，分别 `cmake --build` 和 `ctest --output-on-failure`
+- 矩阵 `SCDBG_SANITIZE=OFF/ON`，分别 `cmake --build` 和 `ctest --output-on-failure`
 
 CI 中 Capstone 使用系统库（4.x），本地/FetchContent 使用 5.0.x；`cs_*` API 在两者间兼容。
 
@@ -238,7 +238,7 @@ CI 中 Capstone 使用系统库（4.x），本地/FetchContent 使用 5.0.x；`c
 普通环境优先用第 1 节。只有 CI 容器或最小化环境没有 CMake 时，才用下面的命令。
 
 ```bash
-cd /path/to/minidbg
+cd /path/to/scdbg
 
 # linenoise 是 C，单独编译
 gcc -std=gnu99 -O2 -w -Iext/linenoise -c ext/linenoise/linenoise.c -o build/review/linenoise.o
@@ -253,7 +253,7 @@ g++ -std=c++14 -Wall -Wextra -g -O0 \
 
 # 带 Capstone 静态库（路径按你的安装位置调整）
 g++ -std=c++14 -Wall -Wextra -g -O0 \
-    -DMINIDBG_HAVE_CAPSTONE=1 \
+    -DSCDBG_HAVE_CAPSTONE=1 \
     -Iinclude -I"$CAPSTONE_PREFIX/include" \
     -Iext/linenoise -Iext/libelfin -Iext/libelfin/elf  \
     src/*.cpp build/review/linenoise.o "$CAPSTONE_PREFIX/lib/libcapstone.a" \
@@ -263,7 +263,7 @@ g++ -std=c++14 -Wall -Wextra -g -O0 \
 
 # 单元测试
 g++ -std=c++14 -Wall -Wextra -g -O0 -Iinclude \
-    tests/unit/test_utils.cpp src/utils.cpp src/dwarf_util.cpp src/cli.cpp src/command.cpp \
+    tests/unit/test_utils.cpp src/utils.cpp src/cli.cpp src/command.cpp \
     -o build/review/unit_tests
 
 # unwinder 边界测试
@@ -289,7 +289,7 @@ python3 tests/integration/ctrl_c.py --scdbg ./build/review/scdbg
 - **`libelf++.so` 找不到**：从仓库根目录运行，或设置 `LD_LIBRARY_PATH=ext/libelfin/elf`；手工构建已加 rpath。
 - **ASan 报泄漏**：集成 harness 已设置 `ASAN_OPTIONS=detect_leaks=0`；手工运行请照做。
 - **源码行显示不出来**：`break file:line` 的 `file` 是按 DWARF CU 路径的**后缀**匹配；用 `stacktest.cpp:12` 或完整绝对路径。源码文件被移动/删除时只能显示地址。
-- **`x/i` 显示原始字节**：说明二进制没有 Capstone；用 `cmake -B build`（系统/FetchContent）或手工加 `-DMINIDBG_HAVE_CAPSTONE=1`。
+- **`x/i` 显示原始字节**：说明二进制没有 Capstone；用 `cmake -B build`（系统/FetchContent）或手工加 `-DSCDBG_HAVE_CAPSTONE=1`。
 - **目标 stdout 顺序看起来乱**：目标与调试器共享 stdout，管道下是块缓冲；测试只断言子串，不依赖顺序。
 - **`--batch` 退出码**：0 成功、1 命令失败、2 用法错误；`--batch` 下有 `-ex` 时不会读 stdin。
 
@@ -297,7 +297,7 @@ python3 tests/integration/ctrl_c.py --scdbg ./build/review/scdbg
 
 新增的断点用例先在未实现版本验证失败，再实现并回归；覆盖多模块同名符号、已解析断点的动态库重载、隐藏单步同时触发 watchpoint、同一源码行多次写入、故障指令后的信号投递、命令块 EOF、字面文本保真与活动 INT3 内存写入。
 
-最终验收使用普通 Capstone 构建、ASan+UBSan 构建、`MINIDBG_WITH_CAPSTONE=OFF` 构建，均运行完整 CTest（unit / unwind_edges / 111-case integration / ctrl_c）。无 Capstone 构建也不再产生 `format_bytes` 未使用函数警告。
+最终验收使用普通 Capstone 构建、ASan+UBSan 构建、`SCDBG_WITH_CAPSTONE=OFF` 构建，均运行完整 CTest（unit / unwind_edges / 111-case integration / ctrl_c）。无 Capstone 构建也不再产生 `format_bytes` 未使用函数警告。
 
 pty 测试设置 24×80 窗口、发送 CR 回车；先等命令结果再等提示符，避免把输入重绘误认作命令执行。
 

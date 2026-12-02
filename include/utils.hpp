@@ -1,11 +1,11 @@
-#ifndef MINIDBG_UTILS_HPP
-#define MINIDBG_UTILS_HPP
+#ifndef SCDBG_UTILS_HPP
+#define SCDBG_UTILS_HPP
 
 #include <cstdint>
 #include <string>
 #include <vector>
 
-namespace minidbg {
+namespace scdbg {
     // 按分隔符分割字符串，忽略空片段。
     std::vector<std::string> split(const std::string &s, char delimiter);
 
@@ -23,6 +23,6 @@ namespace minidbg {
 
     // 解析 int（允许负号），用于行号 / 计数等。
     bool parse_int(const std::string &s, int &out);
-} // namespace minidbg
+} // namespace scdbg
 
 #endif

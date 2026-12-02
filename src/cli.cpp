@@ -4,7 +4,7 @@
 #include <climits>
 #include <cstdlib>
 
-namespace minidbg {
+namespace scdbg {
     namespace {
         bool parse_pid(const std::string &text, pid_t &out) {
             if (text.empty()) {
@@ -154,4 +154,4 @@ namespace minidbg {
 
         return out;
     }
-} // namespace minidbg
+} // namespace scdbg

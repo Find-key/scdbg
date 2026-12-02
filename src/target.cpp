@@ -15,15 +15,39 @@
 #define __WALL 0x40000000
 #endif
 
-namespace minidbg {
+namespace scdbg {
     namespace {
-        int register_slot(reg r) {
-            for (std::size_t i = 0; i < g_register_descriptors.size(); ++i) {
-                if (g_register_descriptors[i].r == r) {
-                    return static_cast<int>(i);
-                }
+        unsigned long long *register_field(user_regs_struct &regs, reg r) {
+            switch (r) {
+            case reg::rax: return &regs.rax;
+            case reg::rbx: return &regs.rbx;
+            case reg::rcx: return &regs.rcx;
+            case reg::rdx: return &regs.rdx;
+            case reg::rdi: return &regs.rdi;
+            case reg::rsi: return &regs.rsi;
+            case reg::rbp: return &regs.rbp;
+            case reg::rsp: return &regs.rsp;
+            case reg::r8: return &regs.r8;
+            case reg::r9: return &regs.r9;
+            case reg::r10: return &regs.r10;
+            case reg::r11: return &regs.r11;
+            case reg::r12: return &regs.r12;
+            case reg::r13: return &regs.r13;
+            case reg::r14: return &regs.r14;
+            case reg::r15: return &regs.r15;
+            case reg::rip: return &regs.rip;
+            case reg::rflags: return &regs.eflags;
+            case reg::cs: return &regs.cs;
+            case reg::orig_rax: return &regs.orig_rax;
+            case reg::fs_base: return &regs.fs_base;
+            case reg::gs_base: return &regs.gs_base;
+            case reg::fs: return &regs.fs;
+            case reg::gs: return &regs.gs;
+            case reg::ss: return &regs.ss;
+            case reg::ds: return &regs.ds;
+            case reg::es: return &regs.es;
             }
-            return -1;
+            return nullptr;
         }
 
         bool read_regs(pid_t pid, user_regs_struct &regs) {
@@ -136,28 +160,28 @@ namespace minidbg {
     }
 
     bool ptrace_target::read_register(reg r, std::uint64_t &value) {
-        const int slot = register_slot(r);
-        if (slot < 0 || !m_alive) {
+        if (!m_alive) {
             return false;
         }
         user_regs_struct regs;
-        if (!read_regs(m_pid, regs)) {
+        unsigned long long *field = register_field(regs, r);
+        if (!field || !read_regs(m_pid, regs)) {
             return false;
         }
-        value = *(reinterpret_cast<const std::uint64_t *>(&regs) + slot);
+        value = static_cast<std::uint64_t>(*field);
         return true;
     }
 
     bool ptrace_target::write_register(reg r, std::uint64_t value) {
-        const int slot = register_slot(r);
-        if (slot < 0 || !m_alive) {
+        if (!m_alive) {
             return false;
         }
         user_regs_struct regs;
-        if (!read_regs(m_pid, regs)) {
+        unsigned long long *field = register_field(regs, r);
+        if (!field || !read_regs(m_pid, regs)) {
             return false;
         }
-        *(reinterpret_cast<std::uint64_t *>(&regs) + slot) = value;
+        *field = static_cast<unsigned long long>(value);
         return write_regs(m_pid, regs);
     }
 
@@ -313,4 +337,4 @@ namespace minidbg {
         return true;
 #endif
     }
-} // namespace minidbg
+} // namespace scdbg

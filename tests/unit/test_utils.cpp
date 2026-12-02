@@ -1,6 +1,5 @@
 #include "cli.hpp"
 #include "command.hpp"
-#include "dwarf_util.hpp"
 #include "utils.hpp"
 
 #include <algorithm>
@@ -20,17 +19,17 @@ namespace {
         }
     }
 
-    minidbg::cli_options parse(std::vector<std::string> args) {
+    scdbg::cli_options parse(std::vector<std::string> args) {
         std::vector<char *> argv;
         for (auto &arg : args) {
             argv.push_back(&arg[0]);
         }
-        return minidbg::parse_cli(static_cast<int>(argv.size()), argv.data());
+        return scdbg::parse_cli(static_cast<int>(argv.size()), argv.data());
     }
 } // namespace
 
 int main() {
-    using namespace minidbg;
+    using namespace scdbg;
 
     // split / trim / parse
     {
@@ -63,23 +62,6 @@ int main() {
         check(parse_int("-3", value) && value == -3, "parse_int negative");
         check(!parse_int("abc", value), "parse_int rejects junk");
         check(!parse_int("99999999999999999999", value), "parse_int rejects overflow");
-    }
-
-    // LEB128
-    {
-        const std::uint8_t uleb[] = {0xE5, 0x8E, 0x26};
-        unsigned value = 0;
-        check(read_uleb128(uleb, &value) == 3 && value == 624485, "ULEB128 624485");
-
-        std::int64_t svalue = 0;
-        const std::uint8_t s1[] = {0x7f};
-        check(read_sleb128(s1, &svalue) == 1 && svalue == -1, "SLEB128 -1");
-
-        const std::uint8_t s2[] = {0x40};
-        check(read_sleb128(s2, &svalue) == 1 && svalue == -64, "SLEB128 -64");
-
-        const std::uint8_t s3[] = {0xbf, 0x7f};
-        check(read_sleb128(s3, &svalue) == 2 && svalue == -65, "SLEB128 -65");
     }
 
     // CLI

@@ -1,5 +1,5 @@
-#ifndef MINIDBG_UNWINDER_HPP
-#define MINIDBG_UNWINDER_HPP
+#ifndef SCDBG_UNWINDER_HPP
+#define SCDBG_UNWINDER_HPP
 
 #include <array>
 #include <cstddef>
@@ -7,7 +7,7 @@
 #include <string>
 #include <vector>
 
-namespace minidbg {
+namespace scdbg {
     class target;
 
     // Register arrays are indexed by the x86-64 DWARF register number.
@@ -35,6 +35,6 @@ namespace minidbg {
     public:
         unwind_result unwind(target &t, std::size_t max_frames = 128) const;
     };
-} // namespace minidbg
+} // namespace scdbg
 
 #endif

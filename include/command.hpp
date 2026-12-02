@@ -1,11 +1,11 @@
-#ifndef MINIDBG_COMMAND_HPP
-#define MINIDBG_COMMAND_HPP
+#ifndef SCDBG_COMMAND_HPP
+#define SCDBG_COMMAND_HPP
 
 #include <iosfwd>
 #include <string>
 #include <vector>
 
-namespace minidbg {
+namespace scdbg {
     struct command_spec {
         std::string name;
         std::vector<std::string> aliases;
@@ -41,6 +41,6 @@ namespace minidbg {
 
     // Build the default registry covering every scdbg command.
     command_registry default_command_registry();
-} // namespace minidbg
+} // namespace scdbg
 
 #endif

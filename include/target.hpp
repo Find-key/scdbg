@@ -1,5 +1,5 @@
-#ifndef MINIDBG_TARGET_HPP
-#define MINIDBG_TARGET_HPP
+#ifndef SCDBG_TARGET_HPP
+#define SCDBG_TARGET_HPP
 
 #include "maps.hpp"
 #include "registers.hpp"
@@ -11,7 +11,7 @@
 #include <sys/types.h>
 #include <vector>
 
-namespace minidbg {
+namespace scdbg {
     using memory_region = map_entry;
 
     enum class resume_mode { cont, step_insn };
@@ -115,6 +115,6 @@ namespace minidbg {
         bool m_has_pending{false};
         stop_event m_pending;
     };
-} // namespace minidbg
+} // namespace scdbg
 
 #endif
