@@ -1,0 +1,74 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-release:
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libdw-dev libelf-dev pkg-config gdb
+
+      - name: Determine release version
+        id: version
+        run: |
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            echo "tag=${GITHUB_REF_NAME}" >> "${GITHUB_OUTPUT}"
+          else
+            cmake_ver="$(sed -n 's/^project(scdbg VERSION \([^ )]*\).*/\1/p' CMakeLists.txt)"
+            echo "tag=v${cmake_ver}-dev" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Configure (Release, static Capstone)
+        run: |
+          cmake -B build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DSCDBG_WITH_CAPSTONE=ON \
+            -DSCDBG_FETCH_CAPSTONE=ON
+
+      - name: Build
+        run: cmake --build build -j"$(nproc)"
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+
+      - name: Package
+        run: |
+          VERSION="${{ steps.version.outputs.tag }}"
+          PKG="scdbg-${VERSION}-linux-x86_64"
+          mkdir -p "dist/${PKG}"
+          cp build/scdbg "dist/${PKG}/scdbg"
+          strip --strip-unneeded "dist/${PKG}/scdbg"
+          ldd "dist/${PKG}/scdbg"
+          cp README.md CHANGELOG.md LICENSE THIRD_PARTY_NOTICES "dist/${PKG}/"
+          tar -C dist -czf "dist/${PKG}.tar.gz" "${PKG}"
+          (cd dist && sha256sum "${PKG}.tar.gz" > SHA256SUMS.txt)
+          ls -lh dist/
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          body: |
+            ### Runtime Requirements
+            - Linux x86-64 (glibc >= 2.35, e.g. Ubuntu 22.04+ / Debian 12+)
+            - `libdw1` and `libelf1` (`sudo apt-get install -y libdw1 libelf1`)
+
+            > Capstone is statically linked in this release binary.
+          files: |
+            dist/scdbg-*-linux-x86_64.tar.gz
+            dist/SHA256SUMS.txt
