@@ -19,7 +19,7 @@
 | [libelfin](https://github.com/TartanLlama/libelfin) | vendored（旧版） | MIT | 仅 ELF | 保留 ELF reader；旧 DWARF reader 不再构建/链接 |
 | [linenoise](https://github.com/antirez/linenoise) | vendored（1.x） | BSD-2 | 行编辑、历史 | 保留；需要 UTF-8/补全时换 replxx（BSD-3） |
 | [Capstone](https://www.capstone-engine.org/) | 4.x / 5.x | BSD-3 | x86-64 反汇编 | **已接入**；系统库优先，否则 FetchContent 固定 5.0.3；可关闭 |
-| elfutils libdw / libdwfl | 系统（本机 0.194） | LGPLv3+ / GPLv2+ 双许可 | DWARF2–5 / 独立调试文件 | 必需，通过 pkg-config libdw 动态链接 |
+| elfutils libdw / libdwfl | 系统（0.190+，如 Ubuntu 24.04 为 0.190） | LGPLv3+ / GPLv2+ 双许可 | DWARF2–5 / 独立调试文件 | 必需，通过 pkg-config libdw 动态链接 |
 | Python 3 | 系统 | PSF | 集成测试 | 仅测试需要，可跳过 |
 
 ## 计划替换 / 新增
@@ -27,7 +27,7 @@
 | 方向 | 候选 | 说明 |
 |------|------|------|
 | DWARF5 / CFI / inline | **elfutils libdw**（GPLv2+ / LGPLv3+） | Phase 2B 已完成 DWARF 后端接入；Phase 4 已接入 `.eh_frame`/`.debug_frame`、信号帧和 inline 链 |
-| 栈展开过渡 | **libunwind**（MIT） | 先用自定义 accessor 展开被 ptrace 停住的进程，再决定是否自写 `.eh_frame` |
+| 栈展开过渡 | **libunwind**（MIT） | Phase 4 已直接使用 libdwfl 完成 CFI 展开，不再需要 libunwind |
 | 脚本扩展 | **pybind11**（BSD-3） | Phase 7 左右；先设计稳定 API，不急着绑定 |
 | 行编辑升级 | **replxx**（BSD-3） | 需要 UTF-8 / 更好的补全时替换 linenoise |
 | 测试框架 | Catch2（BSL-1.0）/ GoogleTest（BSD-3） | 当前自带轻量 harness 够用；引入参数化/夹具时再换 |

@@ -7,7 +7,7 @@
 
 ---
 
-## 0. 当前进度（2026-11）
+## 0. 当前进度（2026-12）
 
 | 阶段 | 状态 | 说明 |
 |------|------|------|
@@ -18,14 +18,16 @@
 | Phase 3：breakpoint manager | ✅ 完成 | pending / info / delete / condition / watchpoint / commands |
 | Phase 2B：libdw + DWARF5 | ✅ 完成 | `debug_info` 接口 + libdw/libdwfl；DWARF2–5、debuglink/build-id |
 | Phase 4：CFI 展开 | ✅ 完成 | libdwfl `.eh_frame`/`.debug_frame`、信号帧、inline 链、rbp fallback |
-| Phase 5：类型/表达式核心 | 🟡 核心完成 | `type_info` + expr：p/ptype/set、结构体/数组/指针、基础 cast |
-| Phase 5+：补全/UI/脚本 | ⏭ 下一步 | bitfield、inline 局部变量、heap/bins、context/UI、Python；不做 ROP/gadget |
+| Phase 5：类型/表达式 | ✅ 完成 | `type_info` + expr：p/ptype/set、结构体/多维数组/位域/匿名成员/inline 局部变量/基础 cast |
+| Phase 6：命令层 / context / pwndbg UI | ✅ 完成 | `command_registry`、`help`、Tab 补全、`context`、`theme` 语义配色、`set`/`show`、`source`、`logging`、`~/.scdbginit` |
+| Phase 7：pwndbg 堆视图与扩展 | 🟡 核心完成 | `heap`/`tcache`/`bins`/`vis`/`errno` 已完成；Python 扩展待做，不做 ROP/gadget |
+| 后续演进 | ⏭ 下一步 | Python 扩展、多线程支持，以及工程债清理（拆解 `debugger.cpp`、去除公共头文件 `libelfin` 泄漏、升级 C++17 等） |
 
 > 当前 `grep -rn "ptrace(" src/` 除了 `main.cpp` 的 `PTRACE_TRACEME`（spawn 子进程）之外，只命中 `target.cpp`。这是 Phase 1 的核心验收标准。
 
 ### 接下来的执行顺序（pwn 优先）
 
-原路线是 2B → Phase 3 → Phase 4 → Phase 5。基于"日常 pwn"目标，断点管理器、libdw、CFI 和 Phase 5 类型/表达式核心已按下面顺序完成；当前下一步是补全类型/表达式并进入 pwn 体验层：
+原路线是 2B → Phase 3 → Phase 4 → Phase 5。基于"日常 pwn"目标，Phase 2B–Phase 7 核心功能已按下面顺序完成：
 
 1. **断点管理器（1–2 周，✅ 已完成）**
    - pending symbol：`break printf` 在 libc 加载前就能下，加载后自动解析
@@ -45,13 +47,20 @@
    - `bt` / `finish` / `next` 在 `-O2 -fomit-frame-pointer` 下可用
    - 验收：与 gdb 在 20 个语料上逐帧对齐；无帧指针的 `bt` 正确（已完成，111 个集成用例）
 
-4. **类型 / 值 / 表达式（3–5 周，🟡 核心完成）**
+4. **类型 / 值 / 表达式（3–5 周，✅ 已完成）**
    - type graph、value、DWARF 位置求值、Pratt parser
    - `p` / `ptype` / `set`，条件断点已复用同一套表达式
-   - 重写 `variables`，支持结构体 / 数组 / 指针 / `<optimized out>`
-   - 验收：`p *ptr`、`p arr[1]`、`p s->next->val`、`p/x $rsp+8` 可用
+   - 重写 `variables`，支持结构体 / 多维数组 / 指针 / 位域 / 匿名成员 / inline 局部变量 / `<optimized out>`
+   - 验收：`p *ptr`、`p arr[1]`、`p s->next->val`、`p/x $rsp+8`、多维数组、位域读写与 inline 局部变量均已覆盖
 
-之后：heap / bins / tcache、context、命令注册表 / 补全、Python 扩展（3–6 周+）。ROP/gadget 与 checksec 扩展不内置，交给外部工具。
+5. **命令层、context 与 pwndbg 风格 UI（✅ 已完成）**
+   - `command_registry`、`help`、linenoise Tab 补全、`~/.scdbg_history`、`~/.scdbginit`、`set`/`show`、`source`、`logging`
+   - 停点自动 `context` 面板、全局语义配色、`REGISTERS` 望远镜与变化高亮、`EFLAGS` 解码、条件跳转预测
+
+6. **glibc 堆视图与 `errno`（✅ 已完成，当前共 119 个集成用例）**
+   - `heap` / `tcache` / `bins` / `vis`（`vis_heap_chunks`）与 `errno`
+
+之后：Python 扩展、多线程支持以及架构清理（拆解 `debugger.cpp`、去除 `ext/libelfin` 依赖、升级 C++17）。ROP/gadget 与 checksec 扩展不内置，交给外部工具。
 
 时间按每天 2–3 小时、单人估算；每阶段都要求 `ctest` + ASan 通过。
 
@@ -507,7 +516,7 @@ void session::on_stop(const stop_event &);   // 分发事件 → context 渲染 
 
 **DoD**：`-O2 -fomit-frame-pointer` 下 `bt` 与 gdb 逐帧一致（20 个测试程序的语料对比）；`finish` 在任意帧可用。
 
-### Phase 5：类型、值与表达式（2–4 周）🟡 核心完成
+### Phase 5：类型、值与表达式（2–4 周）✅ 已完成
 
 - 类型图 + `value` + DWARF 位置求值 + 表达式 parser。
 - `print`、`ptype`、`x/<n><fmt><size>`、`set var`。
@@ -516,16 +525,16 @@ void session::on_stop(const stop_event &);   // 分发事件 → context 渲染 
 
 **DoD**：能打印 int/指针/数组/结构体/链表；`p ((struct task*)p)->next->val` 可用；`-O2` 下变量缺失时显示 `<optimized out>` 而不是乱值。
 
-### Phase 6：命令层与上下文（1–2 周）
+### Phase 6：命令层与上下文（1–2 周）✅ 已完成
 
 - 命令注册表、显式别名、子命令、`help`、补全（命令/符号/文件）。
-- `set` / `show`、初始化文件 `~/.minidbginit`、历史持久化。
+- `set` / `show`、初始化文件 `~/.scdbginit`（兼容 `~/.minidbginit`）、历史持久化。
 - 停止时自动 context：源码、寄存器、反汇编、栈、bt；可配置 section 开关与颜色。
 - 提示符显示状态（`(minidbg) [stopped]`），日志（`set logging`）。
 
 **DoD**：20 个场景用最少输入完成；context 可开关；`help` 覆盖所有命令。
 
-### Phase 7：pwndbg 风格命令 + Python（3–6 周）
+### Phase 7：pwndbg 风格命令 + Python（3–6 周）🟡 pwn 与 glibc 堆已完成，Python 待做
 
 先做不依赖 glibc 内部结构的：
 
