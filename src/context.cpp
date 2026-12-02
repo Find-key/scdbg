@@ -112,6 +112,11 @@ namespace scdbg {
                name == "stack" || name == "backtrace";
     }
 
+    bool is_setting_keyword(const std::string &word) {
+        return word == "context" || word == "context-clear" || word == "context-sections" ||
+               word == "color" || word == "prompt" || word == "logging";
+    }
+
     void print_context(debugger &dbg, debugger_config &cfg,
                        const std::vector<std::string> &override_sections) {
         if (cfg.context_clear)

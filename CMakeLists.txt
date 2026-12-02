@@ -22,6 +22,7 @@ add_executable(scdbg
     src/command.cpp
     src/context.cpp
     src/debugger.cpp
+    src/debugger_commands.cpp
     src/debug_info.cpp
     src/elf_image.cpp
     src/unwinder.cpp

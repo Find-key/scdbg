@@ -171,6 +171,28 @@ int main() {
                   one_help.str().find("Usage:") != std::string::npos,
               "command: help topic details");
         check(!reg.print_help(one_help, "nonexistent_cmd"), "command: help unknown returns false");
+
+        std::string fmt;
+        const auto *x_spec = reg.resolve("x/16gx", &fmt);
+        check(x_spec && x_spec->name == "x" && fmt == "16gx", "command: resolve x/16gx");
+        const auto *p_spec = reg.resolve("p/x", &fmt);
+        check(p_spec && p_spec->name == "print" && fmt == "x", "command: resolve p/x");
+        const auto *print_spec = reg.resolve("print/d", &fmt);
+        check(print_spec && print_spec->name == "print" && fmt == "d",
+              "command: resolve print/d");
+        const auto *brva_spec = reg.resolve("b*0x1234", &fmt);
+        check(brva_spec && brva_spec->name == "brva" && fmt.empty(),
+              "command: resolve b*0x1234");
+        check(reg.resolve("cont", &fmt) == nullptr, "command: resolve ambiguous cont");
+
+        check(!reg.all_bound(), "command: default registry starts unbound");
+        check(!reg.bind("nonexistent_cmd", [](const command_context &) { return true; }),
+              "command: bind rejects unknown name");
+        for (const auto &spec : reg.specs()) {
+            check(reg.bind(spec.name, [](const command_context &) { return true; }),
+                  "command: bind succeeds for registered spec");
+        }
+        check(reg.all_bound(), "command: all_bound after binding all specs");
     }
 
     if (failures != 0) {

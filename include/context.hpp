@@ -28,6 +28,7 @@ namespace scdbg {
     };
 
     bool is_valid_context_section(const std::string &name);
+    bool is_setting_keyword(const std::string &word);
     void print_context(debugger &dbg, debugger_config &cfg,
                        const std::vector<std::string> &override_sections = {});
     void print_config(const debugger_config &cfg, std::ostream &out,

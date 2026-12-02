@@ -124,6 +124,8 @@ namespace scdbg {
         bool should_quit() const { return m_quit; }
 
     private:
+        friend struct debugger_commands;
+        static std::string addr_string(std::uint64_t addr);
         void refresh_modules();
         void terminate_inferior();
         void clear_breakpoints();
@@ -176,6 +178,8 @@ namespace scdbg {
         std::unique_ptr<log_sink> m_log_sink;
         int m_source_depth{0};
     };
+
+    void register_debugger_commands(command_registry &reg);
 } // namespace scdbg
 
 #endif

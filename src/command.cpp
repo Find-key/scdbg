@@ -17,6 +17,24 @@ namespace scdbg {
 
     void command_registry::add(command_spec spec) { m_specs.push_back(std::move(spec)); }
 
+    bool command_registry::bind(const std::string &name, command_handler handler) {
+        for (auto &spec : m_specs) {
+            if (spec.name == name) {
+                spec.handler = std::move(handler);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    bool command_registry::all_bound() const {
+        for (const auto &spec : m_specs) {
+            if (!spec.handler)
+                return false;
+        }
+        return true;
+    }
+
     const command_spec *command_registry::find(const std::string &token) const {
         if (token.empty())
             return nullptr;
@@ -39,6 +57,33 @@ namespace scdbg {
             }
         }
         return prefix_match;
+    }
+
+    const command_spec *command_registry::resolve(const std::string &token,
+                                                  std::string *format_spec) const {
+        if (format_spec)
+            format_spec->clear();
+        if (token.empty())
+            return nullptr;
+        if (token.rfind("x/", 0) == 0) {
+            if (format_spec)
+                *format_spec = token.substr(2);
+            return find("x");
+        }
+        if (token.rfind("p/", 0) == 0) {
+            if (format_spec)
+                *format_spec = token.substr(2);
+            return find("print");
+        }
+        if (token.rfind("print/", 0) == 0) {
+            if (format_spec)
+                *format_spec = token.substr(6);
+            return find("print");
+        }
+        if (token.rfind("b*0x", 0) == 0 || token.rfind("b*0X", 0) == 0) {
+            return find("brva");
+        }
+        return find(token);
     }
 
     std::string command_registry::resolve_name(const std::string &token) const {
