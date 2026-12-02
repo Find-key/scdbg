@@ -244,14 +244,14 @@ cd /path/to/scdbg
 gcc -std=gnu99 -O2 -w -Iext/linenoise -c ext/linenoise/linenoise.c -o build/review/linenoise.o
 
 # 不带 Capstone
-g++ -std=c++14 -Wall -Wextra -g -O0 \
+g++ -std=c++17 -Wall -Wextra -g -O0 \
     -Iinclude -Iext/linenoise \
     src/*.cpp build/review/linenoise.o \
     -o build/review/scdbg \
     $(pkg-config --cflags --libs libdw libelf)
 
 # 带 Capstone 静态库（路径按你的安装位置调整）
-g++ -std=c++14 -Wall -Wextra -g -O0 \
+g++ -std=c++17 -Wall -Wextra -g -O0 \
     -DSCDBG_HAVE_CAPSTONE=1 \
     -Iinclude -I"$CAPSTONE_PREFIX/include" \
     -Iext/linenoise \
@@ -260,12 +260,12 @@ g++ -std=c++14 -Wall -Wextra -g -O0 \
     $(pkg-config --cflags --libs libdw libelf)
 
 # 单元测试
-g++ -std=c++14 -Wall -Wextra -g -O0 -Iinclude \
+g++ -std=c++17 -Wall -Wextra -g -O0 -Iinclude \
     tests/unit/test_utils.cpp src/utils.cpp src/cli.cpp src/command.cpp \
     -o build/review/unit_tests
 
 # unwinder 边界测试
-g++ -std=c++14 -Wall -Wextra -g -O0 -Iinclude \
+g++ -std=c++17 -Wall -Wextra -g -O0 -Iinclude \
     tests/unit/test_unwinder.cpp src/unwinder.cpp src/registers.cpp \
     $(pkg-config --cflags --libs libdw) -o build/review/unwind_tests
 ```
