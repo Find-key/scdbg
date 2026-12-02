@@ -1146,8 +1146,18 @@ def main():
 
     def test_cfi_cache_register_write():
         program, _ = cfi_programs[3]
-        code, output = harness.run(program, ["break cfi_leaf", "c", "bt", "register write rsp 0",
-                                            "register read rsp", "bt"])
+        code, output = harness.run(
+            program,
+            [
+                "break cfi_leaf",
+                "c",
+                "bt",
+                "register write rsp 0",
+                "register write rbp 0",
+                "register read rsp",
+                "bt",
+            ],
+        )
         require(code == 0 and "0x0\n" in output, "register write failed", output)
         after = output.split("0x0\n", 1)[1]
         require("cfi_level1" not in after, "register write reused stale frame cache", output)
